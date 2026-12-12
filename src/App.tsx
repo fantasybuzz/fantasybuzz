@@ -180,6 +180,12 @@ const playTone = (freqStart: number, freqEnd: number, dur: number, type: Oscilla
 
 const playBuzzSound = () => playTone(880, 1760, 0.22, 'sawtooth');
 
+const playMarketMadnessSound = () => {
+  playTone(440, 880, 0.16, 'sawtooth', 0);
+  playTone(587.33, 1174.66, 0.16, 'sawtooth', 0.12);
+  playTone(880, 1760, 0.35, 'triangle', 0.24);
+};
+
 const playCountdownBell = (pitchHigh = false) => {
   const ctx = getAudioCtx();
   if (!ctx) return;
@@ -343,9 +349,16 @@ export default function App() {
   const [codeCopied, setCodeCopied] = useState(false);
   const [isBlinking, setIsBlinking] = useState(false);
   const [bidHistory, setBidHistory] = useState<{ bidder: string; amount: number; time: string }[]>([]);
-  const [latestBidAlert, setLatestBidAlert] = useState<{ bidder: string; amount: number } | null>(null);
+  const [latestBidAlert, setLatestBidAlert] = useState<{ bidder: string; amount: number; isMadness?: boolean; isBlitz?: boolean } | null>(null);
+  const [marketMadnessActive, setMarketMadnessActive] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [isPureTvDisplay, setIsPureTvDisplay] = useState(false);
+  const [isPureTvDisplay, setIsPureTvDisplay] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('fb_session_pureTv') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [showQrModal, setShowQrModal] = useState(false);
   const [customAlertMessage, setCustomAlertMessage] = useState<string | null>(null);
   const [liveReaction, setLiveReaction] = useState<{ sender: string; emoji: string; label: string } | null>(null);
@@ -372,12 +385,30 @@ export default function App() {
   const [rosterViewMode, setRosterViewMode] = useState<'GRID' | 'FIELD'>('GRID');
   const [mobilePlayerTab, setMobilePlayerTab] = useState<'BUZZER' | 'MY_ROSTER'>('BUZZER');
 
-  const [userRole, setUserRole] = useState<'PRESIDENT' | 'PLAYER' | null>(null);
-  const [playerCoachId, setPlayerCoachId] = useState<string>('');
+  // Persistenza sessione in sessionStorage (evita disconnessioni al refresh/blocco schermo)
+  const [userRole, setUserRole] = useState<'PRESIDENT' | 'PLAYER' | null>(() => {
+    try {
+      const saved = sessionStorage.getItem('fb_session_role');
+      return saved === 'PRESIDENT' || saved === 'PLAYER' ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const [playerCoachId, setPlayerCoachId] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('fb_session_coachId') || '';
+    } catch {
+      return '';
+    }
+  });
   const [inputLeagueName, setInputLeagueName] = useState('');
   
   const [roomCode, setRoomCode] = useState(() => {
-    return localStorage.getItem('fb_current_roomCode') || generateDynamicRoomCode();
+    try {
+      return sessionStorage.getItem('fb_session_room') || localStorage.getItem('fb_current_roomCode') || generateDynamicRoomCode();
+    } catch {
+      return localStorage.getItem('fb_current_roomCode') || generateDynamicRoomCode();
+    }
   });
 
   const [isSearchingRoom, setIsSearchingRoom] = useState(false);
@@ -432,6 +463,25 @@ export default function App() {
   const [activeChannel, setActiveChannel] = useState<any>(null);
   const [isConnected, setIsConnected] = useState<boolean>(false);
 
+  const presidentCoach = useMemo(() => coaches.find(c => c.isPresident) || coaches[0], [coaches]);
+
+  // Sincronizzazione automatica sessionStorage
+  useEffect(() => {
+    try {
+      if (userRole) {
+        sessionStorage.setItem('fb_session_role', userRole);
+        sessionStorage.setItem('fb_session_room', roomCode);
+        sessionStorage.setItem('fb_session_coachId', playerCoachId);
+        sessionStorage.setItem('fb_session_pureTv', String(isPureTvDisplay));
+      } else {
+        sessionStorage.removeItem('fb_session_role');
+        sessionStorage.removeItem('fb_session_room');
+        sessionStorage.removeItem('fb_session_coachId');
+        sessionStorage.removeItem('fb_session_pureTv');
+      }
+    } catch { /* ignore */ }
+  }, [userRole, roomCode, playerCoachId, isPureTvDisplay]);
+
   // Rilevamento PWA
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -470,10 +520,10 @@ export default function App() {
       const clean = paramRoom.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (clean) {
         setInputLeagueName(clean);
-        setRoomCode(clean);
+        if (!userRole) setRoomCode(clean);
       }
     }
-  }, []);
+  }, [userRole]);
 
   useEffect(() => {
     if (userRole) return;
@@ -567,18 +617,32 @@ export default function App() {
     return u.length === 2 ? `${u[0]} ⚔️ ${u[1]}` : null;
   }, [bidHistory]);
 
-  const registerBidLocally = useCallback((bidderCoachId: string, amount: number) => {
+  const registerBidLocally = useCallback((bidderCoachId: string, amount: number, isBlitz = false) => {
     setLastAwardSnapshot(null);
-    playBuzzSound(); setIsBlinking(true); setCountdown(null); setAwardModal(null);
+    const madnessThreshold = Math.max(80, Math.round(initialBudget * 0.2));
+    const isMadness = amount >= madnessThreshold || (activePlayer.basePrice >= 10 && amount >= activePlayer.basePrice * 3);
+
+    if (isMadness) {
+      playMarketMadnessSound();
+      setMarketMadnessActive(true);
+      setTimeout(() => setMarketMadnessActive(false), 3200);
+    } else {
+      playBuzzSound();
+    }
+
+    setIsBlinking(true);
+    setCountdown(null);
+    setAwardModal(null);
     setTimeout(() => setIsBlinking(false), 300);
-    setHighestBidderId(bidderCoachId); setCurrentBid(amount);
+    setHighestBidderId(bidderCoachId);
+    setCurrentBid(amount);
     setCoaches(prev => prev.map(c => c.id === bidderCoachId ? { ...c, isOnline: true } : c));
     
     const bidderLabel = getCoachDisplayById(bidderCoachId);
-    setLatestBidAlert({ bidder: bidderLabel, amount }); 
-    setTimeout(() => setLatestBidAlert(null), 2200);
+    setLatestBidAlert({ bidder: bidderLabel, amount, isMadness, isBlitz });
+    setTimeout(() => setLatestBidAlert(null), 2600);
     setBidHistory(prev => [{ bidder: bidderLabel, amount, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }, ...prev]);
-  }, [getCoachDisplayById]);
+  }, [getCoachDisplayById, initialBudget, activePlayer.basePrice]);
 
   const applyAwardState = useCallback((player: Player, winnerCoachId: string, price: number, speak = false) => {
     playContractShowSound();
@@ -605,7 +669,7 @@ export default function App() {
     setCoaches(prev => prev.map(c => c.id === winnerCoachId ? { ...c, budget: c.budget - price, playersCount: c.playersCount + 1 } : c));
     setPurchasedPlayers(prev => ({ ...prev, [winnerCoachId]: [...(prev[winnerCoachId] || []), { player, price }] }));
     setAwardModal({ show: true, player, winnerId: winnerCoachId, winnerName: coachLabel, price });
-    setCurrentBid(0); setHighestBidderId(null); setCountdown(null);
+    setCurrentBid(0); setHighestBidderId(null); setCountdown(null); setMarketMadnessActive(false);
   }, [coaches, voiceEnabled, currentBid, highestBidderId, bidHistory]);
 
   const stateRef = useRef({ coaches, purchasedPlayers, activePlayer, currentBid, highestBidderId, userRole, leagueName, startFromOne, bidHistory });
@@ -626,7 +690,7 @@ export default function App() {
     const ch = supabase.channel(`room_${roomCode}`)
       .on('broadcast', { event: 'quick_bid' }, ({ payload }: any) => {
         if (!isMounted || !payload?.bidderCoachId) return;
-        registerBidRef.current(payload.bidderCoachId, payload.amount);
+        registerBidRef.current(payload.bidderCoachId, payload.amount, Boolean(payload.isBlitz));
       })
       .on('broadcast', { event: 'player_online' }, ({ payload }: any) => {
         if (payload?.coachId && isMounted) setCoaches(prev => prev.map(c => c.id === payload.coachId ? { ...c, isOnline: true } : c));
@@ -639,7 +703,8 @@ export default function App() {
           setHighestBidderId(null); 
           setBidHistory([]); 
           setCountdown(null); 
-          setAwardModal(null); 
+          setAwardModal(null);
+          setMarketMadnessActive(false);
         }
       })
       .on('broadcast', { event: 'close_award_modal' }, () => { if (isMounted) { setAwardModal(null); setCurrentBid(0); setHighestBidderId(null); } })
@@ -698,7 +763,7 @@ export default function App() {
       return;
     }
     
-    if (clean === roomCode) {
+    if (clean === roomCode && localStorage.getItem(`fb_coaches_${clean}`)) {
       setAvailableRemoteCoaches(coaches);
       setIsRoomCodeConfirmed(true);
       return;
@@ -744,9 +809,11 @@ export default function App() {
     setCustomBidInput(''); 
     setCountdown(null); 
     setAwardModal(null);
+    setMarketMadnessActive(false);
+    if (presidentCoach) setSelectedWinnerManualId(presidentCoach.id);
     if (userRole === 'PRESIDENT') speakTelecronista(`In campo ${player.name}, ${player.team}.`, voiceEnabled);
     if (activeChannel) await activeChannel.send({ type: 'broadcast', event: 'change_player', payload: { player } });
-  }, [activeChannel, userRole, voiceEnabled]);
+  }, [activeChannel, userRole, voiceEnabled, presidentCoach]);
 
   const handleRoleFilterChange = useCallback((newRole: 'ALL' | Role) => {
     setSelectedRole(newRole);
@@ -786,21 +853,24 @@ export default function App() {
     if (userRole === 'PRESIDENT') handleNextPlayer();
   }, [activeChannel, userRole, handleNextPlayer]);
 
-  const handleRaise = useCallback(async (step: number, customBidderId?: string) => {
+  const handleRaise = useCallback(async (step: number, customBidderId?: string, isBlitz = false) => {
     if (purchasedPlayerIds.has(activePlayer.id)) { if (userRole === 'PRESIDENT') handleNextPlayer(); return; }
     const bidderId = customBidderId || (userRole === 'PRESIDENT' ? (selectedWinnerManualId || coaches[0]?.id) : playerCoachId);
     if (!bidderId) return;
-    if (userRole === 'PLAYER' && highestBidderId === bidderId) { setCustomAlertMessage('La tua squadra è già in testa!'); return; }
+    if (highestBidderId === bidderId && (userRole === 'PLAYER' || customBidderId)) {
+      setCustomAlertMessage('Questa squadra è già in testa!');
+      return;
+    }
     const nextBid = highestBidderId ? currentBid + step : (startFromOne ? step : Math.max(activePlayer.basePrice, step));
     
     if (nextBid > getCoachMaxBidById(bidderId)) { setCustomAlertMessage(`Puntata max superata per ${getCoachDisplayById(bidderId)} (${getCoachMaxBidById(bidderId)} FM)!`); return; }
     if (getCoachRoleCountById(bidderId, activePlayer.role) >= ROLE_LIMITS[activePlayer.role]) { setCustomAlertMessage(`Ruolo ${activePlayer.role} pieno per ${getCoachDisplayById(bidderId)}!`); return; }
 
-    if (navigator.vibrate) navigator.vibrate([30, 20, 30]);
+    if (navigator.vibrate) navigator.vibrate(isBlitz ? [60, 30, 80] : [30, 20, 30]);
     if (userRole === 'PRESIDENT' && step >= 10) speakTelecronista(`Rilancio di ${getCoachDisplayById(bidderId)}: ${nextBid}!`, voiceEnabled);
 
-    registerBidLocally(bidderId, nextBid);
-    if (activeChannel) await activeChannel.send({ type: 'broadcast', event: 'quick_bid', payload: { bidderCoachId: bidderId, amount: nextBid } });
+    registerBidLocally(bidderId, nextBid, isBlitz);
+    if (activeChannel) await activeChannel.send({ type: 'broadcast', event: 'quick_bid', payload: { bidderCoachId: bidderId, amount: nextBid, isBlitz } });
   }, [purchasedPlayerIds, activePlayer, userRole, handleNextPlayer, selectedWinnerManualId, coaches, playerCoachId, highestBidderId, currentBid, startFromOne, getCoachMaxBidById, getCoachRoleCountById, getCoachDisplayById, voiceEnabled, registerBidLocally, activeChannel]);
 
   const handleCustomExactBid = useCallback(() => {
@@ -833,15 +903,37 @@ export default function App() {
       return;
     }
 
-    registerBidLocally(bidderId, val);
-    if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'quick_bid', payload: { bidderCoachId: bidderId, amount: val } });
+    registerBidLocally(bidderId, val, false);
+    if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'quick_bid', payload: { bidderCoachId: bidderId, amount: val, isBlitz: false } });
     setCustomBidInput('');
   }, [purchasedPlayerIds, activePlayer, customBidInput, currentBid, startingPrice, userRole, selectedWinnerManualId, coaches, playerCoachId, highestBidderId, getCoachMaxBidById, getCoachRoleCountById, getCoachDisplayById, registerBidLocally, activeChannel]);
+
+  const handleStartGong = () => {
+    if (!highestBidderId) {
+      setCustomAlertMessage('⚠️ Nessun offerente attivo! Attendi almeno un rilancio prima di far partire il Gong.');
+      return;
+    }
+    setCountdown(3);
+    if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'start_countdown', payload: { seconds: 3 } });
+  };
 
   const handleRingBroadcastBell = async () => {
     playMarketBellSound();
     if (activeChannel) {
       await activeChannel.send({ type: 'broadcast', event: 'bell_alert', payload: {} });
+    }
+  };
+
+  const handleForceSyncAll = async () => {
+    if (activeChannel) {
+      await activeChannel.send({
+        type: 'broadcast',
+        event: 'sync_league_state',
+        payload: { coaches, purchasedPlayers, leagueName, activePlayer, currentBid, highestBidderId, bidHistory }
+      });
+      setCustomAlertMessage('📡 Sincronizzazione inviata a tutti i telefoni e alla TV!');
+    } else {
+      setCustomAlertMessage('⚠️ Canale non connesso. Verifica la connessione internet.');
     }
   };
 
@@ -1357,26 +1449,38 @@ export default function App() {
               </div>
             )}
 
-            {/* SELEZIONE RUOLO AL RIENTRO: OPZIONE SMART TV CON 1 CLICK + LISTA SQUADRE */}
+            {/* SELEZIONE RUOLO AL RIENTRO: OPZIONE SMART TV CON 1 CLICK + LISTA SQUADRE (BUZZER MOBILE ANCHE PER PRESIDENTE) */}
             {isRoomCodeConfirmed && availableRemoteCoaches.length > 0 && (
               <div className="space-y-2 pt-2.5 mt-2 border-t border-slate-800 text-left">
                 <label className="text-xs font-bold text-emerald-400 block uppercase text-center">
                   ✅ Stanza "{roomCode}" Trovata! Scegli come entrare:
                 </label>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUserRole('PRESIDENT');
-                    setIsPureTvDisplay(true);
-                  }}
-                  className="w-full py-2.5 px-3 bg-gradient-to-r from-amber-500 to-amber-400 hover:brightness-110 text-slate-950 font-black rounded-xl text-xs uppercase flex items-center justify-center gap-2 cursor-pointer shadow-md focus:outline-none focus:ring-4 focus:ring-white"
-                >
-                  <Tv size={16} /> 📺 PROIETTA SUL TELEVISORE (REGIA TV)
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserRole('PRESIDENT');
+                      setIsPureTvDisplay(true);
+                    }}
+                    className="w-full py-2.5 px-3 bg-gradient-to-r from-amber-500 to-amber-400 hover:brightness-110 text-slate-950 font-black rounded-xl text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer shadow-md focus:outline-none focus:ring-4 focus:ring-white"
+                  >
+                    <Tv size={15} /> 📺 Proietta su TV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserRole('PRESIDENT');
+                      setIsPureTvDisplay(false);
+                    }}
+                    className="w-full py-2.5 px-3 bg-purple-600 hover:bg-purple-500 text-white font-black rounded-xl text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
+                  >
+                    <Crown size={15} /> 🎛️ Apri Regia Comandi
+                  </button>
+                </div>
 
-                <span className="text-[10px] font-bold text-slate-400 block text-center uppercase">Oppure entra col tuo smartphone come Mister:</span>
-                <div className="grid grid-cols-2 gap-1.5 max-h-32 overflow-y-auto">
+                <span className="text-[10px] font-bold text-slate-400 block text-center uppercase pt-1">Oppure apri il Buzzer sul tuo smartphone come Mister:</span>
+                <div className="grid grid-cols-2 gap-1.5 min-h-[110px] max-h-40 overflow-y-auto">
                   {availableRemoteCoaches.map(c => (
                     <button
                       key={c.id}
@@ -1385,12 +1489,8 @@ export default function App() {
                         setSelectedRosterCoachId(c.id);
                         setCoaches(prev => prev.map(x => x.id === c.id ? { ...x, isOnline: true } : x));
                         if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'player_online', payload: { coachId: c.id } });
-                        if (c.isPresident) {
-                          setUserRole('PRESIDENT');
-                          setIsPureTvDisplay(false);
-                        } else {
-                          setUserRole('PLAYER');
-                        }
+                        setUserRole('PLAYER');
+                        setIsPureTvDisplay(false);
                       }}
                       className={`p-2 border rounded-lg text-left cursor-pointer transition-all ${
                         c.isPresident 
@@ -1400,7 +1500,7 @@ export default function App() {
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-extrabold text-amber-400 text-xs block truncate">{c.teamName}</span>
-                        {c.isPresident && <span className="text-[9px] bg-amber-400 text-slate-950 font-black px-1 rounded uppercase">Regia</span>}
+                        {c.isPresident && <span className="text-[9px] bg-amber-400 text-slate-950 font-black px-1 rounded uppercase">Buzzer</span>}
                       </div>
                       <span className="text-[10px] text-slate-300 block truncate">Mister: {c.name}</span>
                     </button>
@@ -1678,19 +1778,40 @@ export default function App() {
                   </div>
 
                   <div className="w-full bg-[#060D1E]/95 border border-slate-700 rounded-3xl p-3 flex flex-col items-center gap-2">
-                    <button 
-                      disabled={highestBidderId === playerCoachId} 
-                      onClick={() => handleRaise(selectedStep)} 
-                      className={`w-32 h-32 rounded-full flex flex-col items-center justify-center gap-1 select-none transition-all ${
-                        spotlightTarget === 'BUZZER_BIG'
-                          ? 'bg-amber-300 text-slate-950 border-4 border-white ring-8 ring-amber-400 shadow-[0_0_50px_rgba(245,158,11,1)] scale-110 animate-bounce'
-                          : highestBidderId === playerCoachId 
-                            ? 'bg-emerald-900/60 border-4 border-emerald-400 text-emerald-300 cursor-not-allowed' 
-                            : 'bg-gradient-to-b from-amber-300 via-amber-500 to-amber-700 text-slate-950 font-black border-4 border-amber-200 shadow-xl active:translate-y-2 cursor-pointer'
-                      }`}
-                    >
-                      <Zap size={24} /> <span className="text-sm font-black uppercase">{highestBidderId === playerCoachId ? 'SEI IN TESTA' : `BUZZ +${selectedStep}`}</span>
-                    </button>
+                    <div className="flex items-center justify-center gap-3 w-full">
+                      <button 
+                        disabled={highestBidderId === playerCoachId} 
+                        onClick={() => handleRaise(selectedStep)} 
+                        className={`w-32 h-32 rounded-full flex flex-col items-center justify-center gap-1 select-none transition-all shrink-0 ${
+                          spotlightTarget === 'BUZZER_BIG'
+                            ? 'bg-amber-300 text-slate-950 border-4 border-white ring-8 ring-amber-400 shadow-[0_0_50px_rgba(245,158,11,1)] scale-110 animate-bounce'
+                            : highestBidderId === playerCoachId 
+                              ? 'bg-emerald-900/60 border-4 border-emerald-400 text-emerald-300 cursor-not-allowed' 
+                              : 'bg-gradient-to-b from-amber-300 via-amber-500 to-amber-700 text-slate-950 font-black border-4 border-amber-200 shadow-xl active:translate-y-2 cursor-pointer'
+                        }`}
+                      >
+                        <Zap size={24} /> <span className="text-sm font-black uppercase">{highestBidderId === playerCoachId ? 'SEI IN TESTA' : `BUZZ +${selectedStep}`}</span>
+                      </button>
+
+                      {/* MOSSA SPECIALE ANTI-GONG: BLITZ +1 FM FULMINEO */}
+                      <button
+                        type="button"
+                        disabled={highestBidderId === playerCoachId}
+                        onClick={() => handleRaise(1, undefined, true)}
+                        className={`h-24 px-3 rounded-2xl flex flex-col items-center justify-center gap-1 border-2 font-black uppercase transition-all ${
+                          highestBidderId === playerCoachId
+                            ? 'bg-slate-900/50 border-slate-800 text-slate-600 cursor-not-allowed'
+                            : countdown !== null
+                              ? 'bg-rose-600 border-amber-300 text-white shadow-[0_0_25px_rgba(225,29,72,0.9)] animate-pulse cursor-pointer active:scale-95'
+                              : 'bg-[#0B132B] hover:bg-rose-950/60 border-rose-500/60 text-rose-300 cursor-pointer active:scale-95'
+                        }`}
+                        title="Rilancio fulmineo di +1 FM per fermare il Gong all'ultimo secondo"
+                      >
+                        <Flame size={18} className="text-amber-400" />
+                        <span className="text-[11px] leading-tight">BLITZ<br />+1 FM</span>
+                        <span className="text-[8px] text-amber-300 tracking-wider">ANTI-GONG</span>
+                      </button>
+                    </div>
 
                     <div className="w-full grid grid-cols-4 gap-1">
                       {[1, 5, 10, 20].map(s => (
@@ -1776,8 +1897,29 @@ export default function App() {
               {activeTab === 'AUCTION' && (
                 <main className="flex-1 flex flex-col lg:flex-row gap-2 items-stretch my-0.5 overflow-y-auto lg:overflow-hidden w-full relative min-h-0">
                   {latestBidAlert && (
-                    <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 bg-amber-500 text-slate-950 font-black px-6 py-2 rounded-2xl shadow-2xl border-2 border-white animate-bounce flex items-center gap-2">
-                      <Zap size={18} className="fill-slate-950" /> <span className="text-xs uppercase">{latestBidAlert.bidder}: {latestBidAlert.amount} FM!</span>
+                    <div className={`absolute top-3 left-1/2 -translate-x-1/2 z-50 font-black px-6 py-2.5 rounded-2xl shadow-2xl border-2 border-white animate-bounce flex items-center gap-2 max-w-[92%] ${
+                      latestBidAlert.isMadness
+                        ? 'bg-gradient-to-r from-rose-600 via-red-600 to-amber-500 text-white shadow-[0_0_45px_rgba(225,29,72,0.95)]'
+                        : latestBidAlert.isBlitz
+                          ? 'bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950'
+                          : 'bg-amber-500 text-slate-950'
+                    }`}>
+                      {latestBidAlert.isMadness ? (
+                        <>
+                          <Flame size={20} className="fill-amber-300 text-amber-300 shrink-0" />
+                          <span className="text-xs sm:text-sm uppercase tracking-wider">🚨 FOLLIA DI MERCATO! {latestBidAlert.bidder}: {latestBidAlert.amount} FM!</span>
+                        </>
+                      ) : latestBidAlert.isBlitz ? (
+                        <>
+                          <Zap size={18} className="fill-slate-950 shrink-0" />
+                          <span className="text-xs uppercase">⚡ BLITZ ALL'ULTIMO SECONDO: {latestBidAlert.bidder} ({latestBidAlert.amount} FM)!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Zap size={18} className="fill-slate-950 shrink-0" />
+                          <span className="text-xs uppercase">{latestBidAlert.bidder}: {latestBidAlert.amount} FM!</span>
+                        </>
+                      )}
                     </div>
                   )}
 
@@ -1831,10 +1973,16 @@ export default function App() {
                   {/* PALCO CENTRALE CAMPO DA CALCIO */}
                   <section
                     className={`w-full lg:flex-1 shrink-0 min-h-[420px] lg:min-h-0 rounded-2xl p-2 sm:p-3 flex flex-col items-center justify-between relative overflow-y-auto border-2 shadow-2xl transition-all duration-300 ${
-                      isBlinking ? 'border-amber-400 shadow-[0_0_40px_rgba(245,158,11,0.6)]' : 'border-emerald-500/50'
+                      marketMadnessActive
+                        ? 'border-rose-500 shadow-[0_0_55px_rgba(225,29,72,0.85)]'
+                        : isBlinking
+                          ? 'border-amber-400 shadow-[0_0_40px_rgba(245,158,11,0.6)]'
+                          : 'border-emerald-500/50'
                     }`}
                     style={{
-                      background: `
+                      background: marketMadnessActive
+                        ? `radial-gradient(ellipse at 50% 40%, rgba(225, 29, 72, 0.35) 0%, rgba(35, 10, 20, 0.96) 65%, rgba(10, 4, 8, 1) 100%)`
+                        : `
                         radial-gradient(ellipse at 50% 40%, rgba(34, 197, 94, 0.28) 0%, rgba(6, 44, 26, 0.96) 65%, rgba(2, 18, 10, 1) 100%),
                         repeating-linear-gradient(0deg, rgba(16, 120, 68, 0.35) 0px, rgba(16, 120, 68, 0.35) 36px, rgba(8, 80, 42, 0.35) 36px, rgba(8, 80, 42, 0.35) 72px)
                       `
@@ -1907,7 +2055,7 @@ export default function App() {
 
                     {/* CARD CALCIATORE CENTRALIZZATA (SI INGRANDISCE IN MODALITÀ TV PURA) */}
                     <div className="flex flex-col items-center justify-center my-auto z-10 text-center relative w-full py-2 shrink-0">
-                      <div className={`bg-[#051C12]/95 border-2 border-amber-400/90 rounded-3xl shadow-[0_12px_45px_rgba(0,0,0,0.85)] w-full relative backdrop-blur-md transition-all ${isPureTvDisplay ? 'max-w-xl p-6 sm:p-8' : 'max-w-md p-3 sm:p-4'}`}>
+                      <div className={`bg-[#051C12]/95 border-2 rounded-3xl shadow-[0_12px_45px_rgba(0,0,0,0.85)] w-full relative backdrop-blur-md transition-all ${marketMadnessActive ? 'border-rose-500 scale-[1.02]' : 'border-amber-400/90'} ${isPureTvDisplay ? 'max-w-xl p-6 sm:p-8' : 'max-w-md p-3 sm:p-4'}`}>
                         
                         {activeDuel && (
                           <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-20 bg-gradient-to-r from-rose-600 via-red-600 to-rose-600 border border-amber-300 px-3 py-0.5 rounded-full text-[10px] sm:text-xs font-black uppercase text-white shadow-[0_0_20px_rgba(225,29,72,0.85)] animate-pulse tracking-wider whitespace-nowrap">
@@ -1962,8 +2110,28 @@ export default function App() {
                         </div>
 
                         {!isPureTvDisplay && (
-                          <div className="flex gap-1.5">
-                            <button onClick={() => { setCountdown(3); if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'start_countdown', payload: { seconds: 3 } }); }} className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase flex items-center gap-1 cursor-pointer shadow-md transition-all active:scale-95"><Timer size={14} /> 3s Gong</button>
+                          <div className="flex flex-wrap gap-1.5">
+                            {/* BUZZ RAPIDO FISSO PER LA SQUADRA DEL PRESIDENTE */}
+                            {presidentCoach && (
+                              <button
+                                type="button"
+                                disabled={highestBidderId === presidentCoach.id}
+                                onClick={() => {
+                                  setSelectedWinnerManualId(presidentCoach.id);
+                                  handleRaise(1, presidentCoach.id);
+                                }}
+                                className={`px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-xs font-black uppercase flex items-center gap-1 shadow-md transition-all ${
+                                  highestBidderId === presidentCoach.id
+                                    ? 'bg-emerald-950/70 border border-emerald-500/50 text-emerald-300 cursor-not-allowed'
+                                    : 'bg-gradient-to-r from-amber-300 to-amber-500 hover:brightness-110 text-slate-950 cursor-pointer active:scale-95'
+                                }`}
+                                title={`Rilancia subito +1 FM per la tua squadra (${presidentCoach.teamName})`}
+                              >
+                                <Zap size={14} className="fill-slate-950" />
+                                <span>{highestBidderId === presidentCoach.id ? 'In Testa Tu' : 'Buzz +1'}</span>
+                              </button>
+                            )}
+                            <button onClick={handleStartGong} className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase flex items-center gap-1 cursor-pointer shadow-md transition-all active:scale-95"><Timer size={14} /> 3s Gong</button>
                             <button onClick={handleNextPlayer} className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-[#020A06] hover:bg-slate-900 text-slate-200 font-bold rounded-xl text-xs uppercase flex items-center gap-1 cursor-pointer border border-emerald-950"><SkipForward size={14} /> Salta</button>
                             <button onClick={handleAward} className="px-3 py-1.5 sm:px-4 sm:py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-xl text-xs uppercase flex items-center gap-1.5 cursor-pointer shadow-lg transition-all active:scale-95"><Gavel size={15} /> Aggiudica</button>
                           </div>
@@ -2344,7 +2512,7 @@ export default function App() {
 
                   <button
                     onClick={() => {
-                      setFantaBotSpeech('📺 Puoi collegare la TV in 2 modi:\n1. Con un cavo HDMI dal PC/portatile alla TV.\n2. Aprendo https://fantasybuzz.it sul browser della Smart TV, inserendo il Codice Stanza e premendo il tasto dorato "📺 PROIETTA SUL TELEVISORE"!');
+                      setFantaBotSpeech('📺 Puoi collegare la TV in 2 modi:\n1. Con un cavo HDMI dal PC/portatile alla TV.\n2. Aprendo https://fantasybuzz.it sul browser della Smart TV, inserendo il Codice Stanza e premendo il tasto dorato "📺 Proietta su TV"!');
                       triggerSpotlight(null);
                     }}
                     className="w-full text-left p-1.5 rounded-lg bg-[#0E1F38] hover:bg-cyan-950/70 border border-slate-700 hover:border-cyan-400 text-[11px] font-semibold text-slate-200 flex items-center justify-between transition-colors"
@@ -2359,7 +2527,7 @@ export default function App() {
                 <>
                   <button
                     onClick={() => {
-                      setFantaBotSpeech('📱 Clicca sul pulsante dorato "MOSTRA QR CODE" in alto: apparirà il QR a schermo intero pronto per essere inquadrato da tutti gli amici in sala col proprio smartphone!');
+                      setFantaBotSpeech('📱 Clicca sul pulsante dorato "QR" in alto: apparirà il QR a schermo intero pronto per essere inquadrato da tutti gli amici in sala col proprio smartphone!');
                       triggerSpotlight('QR');
                     }}
                     className="w-full text-left p-1.5 rounded-lg bg-[#0E1F38] hover:bg-cyan-950/70 border border-slate-700 hover:border-cyan-400 text-[11px] font-semibold text-slate-200 flex items-center justify-between transition-colors"
@@ -2392,7 +2560,7 @@ export default function App() {
 
                   <button
                     onClick={() => {
-                      setFantaBotSpeech('⚙️ Premi "Gestisci Lega" in alto a destra: da lì puoi modificare i crediti residui di qualsiasi mister (utile in caso di asta di riparazione), aggiungere nuove squadre o azzerare i contratti di prova!');
+                      setFantaBotSpeech('⚙️ Premi "Gestisci Lega" in alto a destra: da lì puoi modificare i crediti residui di qualsiasi mister, sincronizzare tutti i telefoni o azzerare i contratti di prova!');
                       triggerSpotlight('SETTINGS');
                     }}
                     className="w-full text-left p-1.5 rounded-lg bg-[#0E1F38] hover:bg-cyan-950/70 border border-slate-700 hover:border-cyan-400 text-[11px] font-semibold text-slate-200 flex items-center justify-between transition-colors"
@@ -2451,12 +2619,12 @@ export default function App() {
 
                   <button
                     onClick={() => {
-                      setFantaBotSpeech('⚡ Il pulsante circolare BUZZ alza istantaneamente la tua offerta del valore selezionato (+1, +5, +10 o +20 FM). Se sei già in testa, il buzzer si blocca per evitare auto-rilanci!');
+                      setFantaBotSpeech('⚡ Il pulsante circolare BUZZ alza istantaneamente la tua offerta del valore selezionato (+1, +5, +10 o +20 FM). Accanto trovi "BLITZ +1 FM" per fermare il Gong all\'ultimo secondo!');
                       triggerSpotlight('BUZZER_BIG');
                     }}
                     className="w-full text-left p-1.5 rounded-lg bg-[#0E1F38] hover:bg-cyan-950/70 border border-slate-700 hover:border-cyan-400 text-[11px] font-semibold text-slate-200 flex items-center justify-between transition-colors"
                   >
-                    <span>⚡ Come funziona il pulsante BUZZ?</span>
+                    <span>⚡ Come funzionano BUZZ e BLITZ +1?</span>
                     <ChevronRight size={12} className="text-cyan-400" />
                   </button>
 
@@ -2582,6 +2750,15 @@ export default function App() {
               </div>
             </div>
 
+            {/* PULSANTE SINCRONIZZAZIONE FORZATA GLOBALE */}
+            <button
+              type="button"
+              onClick={handleForceSyncAll}
+              className="w-full py-2.5 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-cyan-200 font-black rounded-xl text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer shadow"
+            >
+              <RefreshCw size={13} /> 📡 Sincronizza Tutti i Telefoni & la TV
+            </button>
+
             <div className="bg-[#060D1E] p-2.5 rounded-xl border border-slate-800 space-y-1">
               <label className="text-[11px] font-black uppercase text-amber-400 block">Nome della Lega:</label>
               <div className="flex gap-1.5">
@@ -2634,7 +2811,7 @@ export default function App() {
                 <span className="text-[10px] text-slate-400">Personalizza i crediti per ognuno</span>
               </div>
 
-              <div className="space-y-1.5 max-h-48 overflow-y-auto">
+              <div className="space-y-1.5 min-h-[140px] max-h-48 overflow-y-auto">
                 {coaches.map((c, i) => {
                   const isEditing = editingCoachIdx === i;
 
@@ -2892,7 +3069,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="max-h-40 overflow-y-auto space-y-1.5 text-left">
+            <div className="min-h-[140px] max-h-48 overflow-y-auto space-y-1.5 text-left">
               {coaches.map((c, i) => {
                 const isEditing = editingCoachIdx === i;
 
@@ -3011,6 +3188,7 @@ export default function App() {
 
                 setPurchasedPlayers({});
                 setCoaches(finalCoaches);
+                setSelectedWinnerManualId(finalCoaches[0].id);
                 setBidHistory([]);
                 setCurrentBid(0);
                 setHighestBidderId(null);
@@ -3130,6 +3308,7 @@ export default function App() {
                   <button
                     onClick={() => {
                       localStorage.clear();
+                      sessionStorage.clear();
                       setCustomAlertMessage('Dati locali cancellati con successo.');
                       setActiveLegalSection(null);
                     }}
