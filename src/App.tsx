@@ -67,7 +67,6 @@ export const ensureSinglePresident = (list: Coach[]): Coach[] => {
   return list.map((c, i) => ({ ...c, isPresident: i === 0 }));
 };
 
-// Helper per sync leggero: separa i dati base dagli avatar in base64
 const stripAvatarsFromCoaches = (list: Coach[]): Coach[] =>
   list.map(({ avatar: _avatar, ...rest }) => rest);
 
@@ -246,12 +245,39 @@ const playContractShowSound = () => {
   playTone(130, 38, 0.25, 'sine', 0.55);
 };
 
-const BuzzMark = ({ size = 26 }: { size?: number }) => (
-  <svg viewBox="0 0 48 48" width={size} height={size} className="shrink-0">
-    <path d="M13 2h22l11 11v22L35 46H13L2 35V13Z" fill="#F59E0B" stroke="#FDE68A" strokeWidth="1.5" />
-    <path d="M27 7 14 26h9l-3 15 15-21h-9l4-13Z" fill="#0B132B" />
-  </svg>
-);
+// NUOVO LOGO WORDMARK BROADCAST TV IN PURO SVG (peso zero, nitido fino a 4K)
+const FantasyBuzzLogo = ({ variant = 'hero' }: { variant?: 'hero' | 'compact' }) => {
+  const isHero = variant === 'hero';
+  return (
+    <div className={`inline-flex items-center select-none ${isHero ? 'gap-2.5' : 'gap-1.5'}`}>
+      <svg viewBox="0 0 56 56" width={isHero ? 44 : 26} height={isHero ? 44 : 26} className="shrink-0 drop-shadow-[0_0_14px_rgba(245,158,11,0.55)]">
+        <defs>
+          <linearGradient id={`fbShield_${variant}`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FDE68A" />
+            <stop offset="50%" stopColor="#F59E0B" />
+            <stop offset="100%" stopColor="#D97706" />
+          </linearGradient>
+        </defs>
+        <path d="M28 2 L50 11 L47 34 C46 43 38 50 28 54 C18 50 10 43 9 34 L6 11 Z" fill={`url(#fbShield_${variant})`} stroke="#FEF3C7" strokeWidth="2.2" />
+        <path d="M28 6 L46 13.5 L43.5 33 C42.7 40 36 46 28 49.5 C20 46 13.3 40 12.5 33 L10 13.5 Z" fill="#061426" />
+        <path d="M31.5 11 L17 31 L26.5 31 L23 46 L40 25.5 L30.5 25.5 Z" fill="#FBBF24" stroke="#FEF08A" strokeWidth="1.2" strokeLinejoin="round" />
+      </svg>
+      <div className="flex flex-col text-left leading-none">
+        <div className={`font-black italic tracking-tighter uppercase flex items-baseline ${isHero ? 'text-3xl sm:text-4xl' : 'text-sm sm:text-base'}`}>
+          <span className="text-transparent bg-clip-text bg-gradient-to-b from-white via-slate-100 to-slate-300 drop-shadow">FANTASY</span>
+          <span className="text-transparent bg-clip-text bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600 drop-shadow-[0_0_12px_rgba(245,158,11,0.55)]">BUZZ</span>
+        </div>
+        {isHero && (
+          <div className="flex items-center gap-1.5 mt-0.5">
+            <span className="h-[2px] w-4 bg-gradient-to-r from-emerald-400 to-amber-400 rounded-full" />
+            <span className="text-[9px] font-black uppercase tracking-[0.26em] text-emerald-300">LIVE AUCTION SHOW</span>
+            <span className="h-[2px] w-4 bg-gradient-to-r from-amber-400 to-emerald-400 rounded-full" />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
 
 // MAGLIETTA DA GIOCO SVG BICOLORE DEL CLUB (peso < 1 KB)
 const JerseyIcon = ({ team, label, size = 76 }: { team: string; label: string; size?: number }) => {
@@ -360,6 +386,20 @@ const drawTeamBadgeOnCanvas = (ctx: CanvasRenderingContext2D, team: unknown, x: 
   ctx.fillStyle = badge.ink; ctx.fillText(badge.short, x + width * 0.5, y + height * 0.55); ctx.restore();
 };
 
+const drawBrandWordmarkOnCanvas = (ctx: CanvasRenderingContext2D, cx: number, y: number, fontSize = 58, darkMode = true) => {
+  ctx.save();
+  ctx.font = `italic 900 ${fontSize}px system-ui, sans-serif`;
+  const w1 = ctx.measureText('FANTASY').width;
+  const w2 = ctx.measureText('BUZZ').width;
+  const startX = cx - (w1 + w2) / 2;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = darkMode ? '#FFFFFF' : '#0F172A';
+  ctx.fillText('FANTASY', startX, y);
+  ctx.fillStyle = '#F59E0B';
+  ctx.fillText('BUZZ', startX + w1, y);
+  ctx.restore();
+};
+
 const getRoleBadge = (r: string) => r === 'P' ? 'bg-amber-500 text-slate-950 font-black' : r === 'D' ? 'bg-emerald-500 text-slate-950 font-black' : r === 'C' ? 'bg-sky-500 text-slate-950 font-black' : 'bg-rose-600 text-white font-black';
 
 export default function App() {
@@ -373,6 +413,11 @@ export default function App() {
   const [hidePurchased, setHidePurchased] = useState(true);
   const [startFromOne, setStartFromOne] = useState<boolean>(() => localStorage.getItem('fb_startFromOne') !== 'false');
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(() => localStorage.getItem('fb_voiceEnabled') !== 'false');
+  const [gongDuration, setGongDuration] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('fb_gongDuration'));
+    return [3, 5, 10].includes(saved) ? saved : 3;
+  });
+  const [gongTotal, setGongTotal] = useState<number>(3);
   const [activeLegalSection, setActiveLegalSection] = useState<LegalSection>(null);
   const [activeLeagueTab, setActiveLeagueTab] = useState<'REGULAR' | 'REPAIR'>('REPAIR');
 
@@ -580,8 +625,9 @@ export default function App() {
       localStorage.setItem('fb_initialBudget', String(initialBudget));
       localStorage.setItem('fb_startFromOne', String(startFromOne));
       localStorage.setItem('fb_voiceEnabled', String(voiceEnabled));
+      localStorage.setItem('fb_gongDuration', String(gongDuration));
     } catch { /* ignore */ }
-  }, [coaches, purchasedPlayers, leagueName, roomCode, initialBudget, startFromOne, voiceEnabled]);
+  }, [coaches, purchasedPlayers, leagueName, roomCode, initialBudget, startFromOne, voiceEnabled, gongDuration]);
 
   const getCoachDisplayById = useCallback((coachId: string | null) => {
     if (!coachId) return '';
@@ -693,7 +739,7 @@ export default function App() {
     setCoaches(prev => prev.map(c => c.id === winnerCoachId ? { ...c, budget: c.budget - price, playersCount: c.playersCount + 1 } : c));
     setPurchasedPlayers(prev => ({ ...prev, [winnerCoachId]: [...(prev[winnerCoachId] || []), { player, price }] }));
     setAwardModal({ show: true, player, winnerId: winnerCoachId, winnerName: coachLabel, price });
-    setCurrentBid(0); setHighestBidderId(null); setCountdown(null); setMarketMadnessActive(false); setIsSendingBid(false);
+    setCurrentBid(0); setHighestBidderId(null); setBidHistory([]); setCountdown(null); setMarketMadnessActive(false); setIsSendingBid(false);
   }, []);
 
   const processBidRef = useRef(processBidOnAuthority);
@@ -738,11 +784,20 @@ export default function App() {
       .on('broadcast', { event: 'player_online' }, ({ payload }: any) => {
         if (payload?.coachId && isMounted) setCoaches(prev => prev.map(c => c.id === payload.coachId ? { ...c, isOnline: true } : c));
       })
-      .on('broadcast', { event: 'start_countdown' }, ({ payload }: any) => isMounted && setCountdown(payload?.seconds || 3))
+      .on('broadcast', { event: 'start_countdown' }, ({ payload }: any) => {
+        if (!isMounted) return;
+        const secs = Number(payload?.seconds) || 3;
+        setGongTotal(secs);
+        setCountdown(secs);
+      })
       .on('broadcast', { event: 'change_player' }, ({ payload }: any) => {
         if (payload?.player && isMounted) { setCurrentPlayer(payload.player); setCurrentBid(0); setHighestBidderId(null); setBidHistory([]); setCountdown(null); setAwardModal(null); setMarketMadnessActive(false); setIsSendingBid(false); }
       })
-      .on('broadcast', { event: 'close_award_modal' }, () => { if (isMounted) { setAwardModal(null); setCurrentBid(0); setHighestBidderId(null); setIsSendingBid(false); } })
+      .on('broadcast', { event: 'close_award_modal' }, () => {
+        if (isMounted && (stateRef.current.userRole !== 'PRESIDENT' || stateRef.current.isPureTvDisplay)) {
+          setAwardModal(null); setCurrentBid(0); setHighestBidderId(null); setIsSendingBid(false);
+        }
+      })
       .on('broadcast', { event: 'player_awarded' }, ({ payload }: any) => { payload?.player && applyAwardRef.current(payload.player, payload.winnerId, payload.price, false); })
       .on('broadcast', { event: 'bell_alert' }, () => { if (isMounted) { playMarketBellSound(); if (navigator.vibrate) navigator.vibrate([100, 50, 100, 50, 150]); } })
       .on('broadcast', { event: 'sync_league_state' }, ({ payload }: any) => {
@@ -846,9 +901,11 @@ export default function App() {
 
   const handleCloseAwardAndNext = useCallback(async () => {
     setAwardModal(null);
-    if (activeChannel) await activeChannel.send({ type: 'broadcast', event: 'close_award_modal', payload: {} });
-    if (userRole === 'PRESIDENT') handleNextPlayer();
-  }, [activeChannel, userRole, handleNextPlayer]);
+    if (userRole === 'PRESIDENT' && !isPureTvDisplay) {
+      if (activeChannel) await activeChannel.send({ type: 'broadcast', event: 'close_award_modal', payload: {} });
+      handleNextPlayer();
+    }
+  }, [activeChannel, userRole, isPureTvDisplay, handleNextPlayer]);
 
   const handleRaise = useCallback(async (step: number, customBidderId?: string, isBlitz = false) => {
     if (userRole === 'PRESIDENT') {
@@ -890,8 +947,9 @@ export default function App() {
 
   const handleStartGong = () => {
     if (!highestBidderId) { setCustomAlertMessage('⚠️ Nessun offerente attivo! Attendi almeno un rilancio prima di far partire il Gong.'); return; }
-    setCountdown(3);
-    if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'start_countdown', payload: { seconds: 3 } });
+    setGongTotal(gongDuration);
+    setCountdown(gongDuration);
+    if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'start_countdown', payload: { seconds: gongDuration } });
   };
 
   const handleRingBroadcastBell = async () => { playMarketBellSound(); if (activeChannel) await activeChannel.send({ type: 'broadcast', event: 'bell_alert', payload: {} }); };
@@ -1036,8 +1094,9 @@ export default function App() {
       ctx.fillStyle = '#111827'; ctx.font = '900 36px system-ui, sans-serif'; ctx.fillText(b.val.slice(0, 22), bx + 240, by + 155);
       ctx.fillStyle = '#059669'; ctx.font = '800 26px system-ui, sans-serif'; ctx.fillText(b.extra, bx + 240, by + 205);
     });
-    ctx.fillStyle = '#111827'; ctx.font = '900 26px system-ui, sans-serif';
-    ctx.fillText('⚡ CREATO GRATIS LIVE SU FANTASYBUZZ.IT • L\'ASTA DIVENTA UNO SHOW TV', 540, 1265);
+    drawBrandWordmarkOnCanvas(ctx, 540, 1248, 46, false);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#475569'; ctx.font = '800 22px system-ui, sans-serif';
+    ctx.fillText('L\'ASTA DEL FANTACALCIO DIVENTA UNO SHOW TV • FANTASYBUZZ.IT', 540, 1292);
     const fileName = `Gazzetta_${leagueName.replace(/\s+/g, '_')}.png`;
     const blob = await new Promise<Blob | null>(res => canvas.toBlob(res, 'image/png'));
     if (!blob) return;
@@ -1059,8 +1118,8 @@ export default function App() {
     bg.addColorStop(0, '#021B12'); bg.addColorStop(0.55, '#062E1E'); bg.addColorStop(1, '#021B12');
     ctx.fillStyle = bg; ctx.fillRect(0, 0, 1080, 1920);
     ctx.strokeStyle = '#F59E0B'; ctx.lineWidth = 6; ctx.strokeRect(36, 36, 1008, 1848);
-    ctx.textAlign = 'center'; ctx.fillStyle = '#ffffff'; ctx.font = '900 54px system-ui, sans-serif'; ctx.fillText('FANTASYBUZZ • ASTA FANTACALCIO', 540, 165);
-    ctx.fillStyle = '#F59E0B'; ctx.font = '800 32px system-ui, sans-serif'; ctx.fillText(leagueName.toUpperCase(), 540, 225);
+    drawBrandWordmarkOnCanvas(ctx, 540, 168, 68, true);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#34D399'; ctx.font = '800 30px system-ui, sans-serif'; ctx.fillText(`LIVE AUCTION SHOW • ${leagueName.toUpperCase()}`, 540, 225);
     ctx.fillStyle = 'rgba(15, 23, 42, 0.9)'; ctx.fillRect(170, 280, 740, 80); ctx.strokeStyle = stamp.color; ctx.lineWidth = 4; ctx.strokeRect(170, 280, 740, 80);
     ctx.fillStyle = stamp.color; ctx.font = '900 38px system-ui, sans-serif'; ctx.fillText(stamp.label, 540, 332);
     ctx.fillStyle = '#0B132B'; ctx.fillRect(100, 420, 880, 580); ctx.strokeStyle = '#F59E0B'; ctx.lineWidth = 3; ctx.strokeRect(100, 420, 880, 580);
@@ -1077,7 +1136,8 @@ export default function App() {
     ctx.fillStyle = '#94A3B8'; ctx.font = '800 26px system-ui, sans-serif'; ctx.fillText('TESSERATO DALLA FANTA-SOCIETÀ', 540, 1390);
     ctx.fillStyle = '#10b981'; ctx.font = '900 54px system-ui, sans-serif'; ctx.fillText(club.toUpperCase(), 540, 1460);
     ctx.fillStyle = '#cbd5e1'; ctx.font = '700 30px system-ui, sans-serif'; ctx.fillText(`Fantallenatore: ${awardModal.winnerName}`, 540, 1515);
-    ctx.fillStyle = '#ffffff'; ctx.font = '28px system-ui, sans-serif'; ctx.fillText('L’ASTA DEL FANTACALCIO DIVENTA UNO SHOW LIVE • FANTASYBUZZ.IT', 540, 1720);
+    drawBrandWordmarkOnCanvas(ctx, 540, 1705, 50, true);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#cbd5e1'; ctx.font = '700 26px system-ui, sans-serif'; ctx.fillText('L’ASTA DEL FANTACALCIO DIVENTA UNO SHOW LIVE • FANTASYBUZZ.IT', 540, 1765);
     const fileName = `FantasyBuzz_${awardModal.player.name.replace(/\s+/g, '_')}.png`;
     const blob = await new Promise<Blob | null>(res => canvas.toBlob(res, 'image/png')); if (!blob) return;
     const file = new File([blob], fileName, { type: 'image/png' });
@@ -1122,21 +1182,24 @@ export default function App() {
             <div className="absolute -top-32 right-1/4 w-96 h-[550px] bg-gradient-to-b from-amber-400/20 via-emerald-400/5 to-transparent blur-3xl" style={{ animation: 'stadiumSpotlight 9s ease-in-out infinite reverse' }} />
           </div>
 
-          <div className="max-w-2xl w-full text-center space-y-1 pt-0.5 relative z-10">
+          {/* HEADER BRAND PROTAGONISTA IN HOME */}
+          <div className="max-w-2xl w-full text-center space-y-1.5 pt-1 relative z-10">
+            <div className="flex justify-center pb-0.5">
+              <FantasyBuzzLogo variant="hero" />
+            </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <div className="inline-flex items-center gap-1.5 bg-[#060D1E]/95 border border-amber-400/70 px-3 py-0.5 rounded-full shadow-lg">
-                <BuzzMark size={15} />
-                <span className="text-[11px] font-black uppercase tracking-widest text-amber-400">🔥 PROMO RIPARAZIONE 2027: <span className="line-through text-slate-400 mx-1">9,99€</span> GRATIS (0€) • ZERO REGISTRAZIONI</span>
+                <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-widest text-amber-400">🔥 PROMO 2027: <span className="line-through text-slate-400 mx-1">9,99€</span> GRATIS (0€) • ZERO REGISTRAZIONI</span>
               </div>
               <button type="button" onClick={handleTriggerInstall} className={`border font-black px-2.5 py-0.5 rounded-full text-[10px] uppercase cursor-pointer flex items-center gap-1 shadow-sm transition-all ${spotlightTarget === 'HERO_PWA' ? 'bg-cyan-400 text-slate-950 border-white ring-4 ring-amber-400 scale-105 animate-pulse' : 'bg-cyan-500/20 border-cyan-400/60 text-cyan-300 hover:bg-cyan-500/30'}`}>
                 <Smartphone size={11} /> 📲 Salva App su Telefono
               </button>
             </div>
-            <h1 className="text-2xl md:text-4xl font-black uppercase tracking-tight leading-tight drop-shadow-xl">
-              L'Asta del Fantacalcio<br /><span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-emerald-300 to-cyan-400">diventa uno Show TV.</span>
+            <h1 className="text-xl md:text-3xl font-black uppercase tracking-tight leading-tight drop-shadow-xl">
+              L'Asta del Fantacalcio <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-emerald-300 to-cyan-400">diventa uno Show TV.</span>
             </h1>
             <p className="text-xs md:text-sm text-slate-200 font-semibold max-w-xl mx-auto leading-tight">
-              Addio Excel: Regia sulla TV, Buzzer live sullo smartphone.<br className="hidden sm:inline" /> In salotto sul divano o a distanza da qualsiasi parte del mondo.
+              Regia sulla TV, Buzzer live sullo smartphone. Sul divano o a distanza in 10 secondi.
             </p>
           </div>
 
@@ -1224,6 +1287,22 @@ export default function App() {
                 </div>
               </div>
             )}
+
+            {/* COME FUNZIONA IN 3 MOSSE */}
+            <div className="mt-2.5 pt-2.5 border-t border-slate-800/80 grid grid-cols-3 gap-2 text-center">
+              <div className="bg-[#060D1E]/90 border border-slate-800 rounded-xl p-2">
+                <span className="text-amber-400 font-black text-[10px] uppercase block">1. Apri su TV</span>
+                <span className="text-[10px] text-slate-300 leading-tight block mt-0.5">Crea la lega gratis senza login</span>
+              </div>
+              <div className="bg-[#060D1E]/90 border border-slate-800 rounded-xl p-2">
+                <span className="text-cyan-400 font-black text-[10px] uppercase block">2. Inquadra QR</span>
+                <span className="text-[10px] text-slate-300 leading-tight block mt-0.5">Gli amici entrano dal telefono</span>
+              </div>
+              <div className="bg-[#060D1E]/90 border border-slate-800 rounded-xl p-2">
+                <span className="text-emerald-400 font-black text-[10px] uppercase block">3. Buzzer Live</span>
+                <span className="text-[10px] text-slate-300 leading-tight block mt-0.5">Rilanci, Figurine & Gazzetta</span>
+              </div>
+            </div>
           </div>
 
           <footer className="max-w-2xl w-full text-center space-y-0.5 py-1.5 border-t border-slate-800 text-[10px] text-slate-400 relative z-10">
@@ -1268,13 +1347,12 @@ export default function App() {
 
           <header className="flex flex-wrap justify-between items-center p-1.5 px-3 rounded-2xl bg-[#04160E]/95 border border-emerald-500/30 shrink-0 gap-2 relative shadow-lg backdrop-blur-md">
             <div className="flex items-center gap-2 sm:gap-3">
-              <BuzzMark size={24} />
-              <div className="flex items-center gap-1.5">
-                {userRole === 'PLAYER' && currentPlayerCoach && <CoachSticker coach={currentPlayerCoach} width={26} height={34} showLabel={false} />}
-                <h1 className="text-xs font-black text-white uppercase flex items-center gap-1.5 tracking-wider">
-                  FantasyBuzz
-                  <span className="bg-amber-500 text-slate-950 px-2 py-0.5 rounded text-[9px] font-black">{isPureTvDisplay ? 'SCHERMO TV' : userRole === 'PRESIDENT' ? 'REGIA TV' : getCoachDisplayById(playerCoachId)}</span>
-                </h1>
+              {userRole === 'PLAYER' && currentPlayerCoach && <CoachSticker coach={currentPlayerCoach} width={26} height={34} showLabel={false} />}
+              <div className="flex items-center gap-2">
+                <FantasyBuzzLogo variant="compact" />
+                <span className="bg-amber-500 text-slate-950 px-2 py-0.5 rounded text-[9px] font-black uppercase">
+                  {isPureTvDisplay ? 'SCHERMO TV' : userRole === 'PRESIDENT' ? 'REGIA TV' : getCoachDisplayById(playerCoachId)}
+                </span>
               </div>
 
               {userRole === 'PRESIDENT' && (
@@ -1485,7 +1563,7 @@ export default function App() {
                       <div className="absolute top-1/2 left-1/2 w-3 h-3 bg-emerald-100/90 rounded-full -translate-x-1/2 -translate-y-1/2" />
                     </div>
 
-                    {/* ANELLO GONG CIRCOLARE STILE STUDIO TV */}
+                    {/* ANELLO GONG CIRCOLARE STILE STUDIO TV (3s / 5s / 10s) */}
                     {countdown !== null && (
                       <div className="absolute inset-0 bg-slate-950/92 z-30 flex flex-col items-center justify-center backdrop-blur-md">
                         <span className="font-black text-lg md:text-2xl uppercase text-red-400 tracking-widest mb-3 animate-pulse">🚨 ULTIMA CHIAMATA 🚨</span>
@@ -1497,7 +1575,7 @@ export default function App() {
                               stroke={countdown === 1 ? '#fbbf24' : '#ef4444'}
                               strokeWidth="8" strokeLinecap="round"
                               strokeDasharray={326.7}
-                              strokeDashoffset={326.7 * (1 - countdown / 3)}
+                              strokeDashoffset={326.7 * (1 - countdown / Math.max(1, gongTotal))}
                               style={{ transition: 'stroke-dashoffset 0.85s linear' }}
                             />
                           </svg>
@@ -1571,13 +1649,22 @@ export default function App() {
                         </div>
 
                         {!isPureTvDisplay && (
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {presidentCoach && (
                               <button type="button" disabled={highestBidderId === presidentCoach.id} onClick={() => { setSelectedWinnerManualId(presidentCoach.id); handleRaise(1, presidentCoach.id); }} className={`px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-xs font-black uppercase flex items-center gap-1 shadow-md ${highestBidderId === presidentCoach.id ? 'bg-emerald-950/70 border border-emerald-500/50 text-emerald-300 cursor-not-allowed' : 'bg-gradient-to-r from-amber-300 to-amber-500 hover:brightness-110 text-slate-950 cursor-pointer active:scale-95'}`}>
                                 <Zap size={14} className="fill-slate-950" /><span>{highestBidderId === presidentCoach.id ? 'In Testa Tu' : 'Buzz +1'}</span>
                               </button>
                             )}
-                            <button onClick={handleStartGong} className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase flex items-center gap-1 cursor-pointer shadow-md active:scale-95"><Timer size={14} /> 3s Gong</button>
+                            <div className="inline-flex items-center bg-[#020A06] border border-amber-500/50 rounded-xl p-0.5 gap-0.5">
+                              {[3, 5, 10].map(sec => (
+                                <button key={sec} type="button" onClick={() => setGongDuration(sec)} className={`px-1.5 py-1 rounded-lg text-[10px] font-black cursor-pointer transition-colors ${gongDuration === sec ? 'bg-amber-400 text-slate-950' : 'text-slate-400 hover:text-white'}`} title={`Imposta Gong a ${sec} secondi`}>
+                                  {sec}s
+                                </button>
+                              ))}
+                              <button onClick={handleStartGong} className="px-2.5 py-1 sm:px-3 sm:py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-xs uppercase flex items-center gap-1 cursor-pointer shadow-md active:scale-95">
+                                <Timer size={13} /> Gong
+                              </button>
+                            </div>
                             <button onClick={handleNextPlayer} className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-[#020A06] hover:bg-slate-900 text-slate-200 font-bold rounded-xl text-xs uppercase flex items-center gap-1 cursor-pointer border border-emerald-950"><SkipForward size={14} /> Salta</button>
                             <button onClick={handleAward} className="px-3 py-1.5 sm:px-4 sm:py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-xl text-xs uppercase flex items-center gap-1.5 cursor-pointer shadow-lg active:scale-95"><Gavel size={15} /> Aggiudica</button>
                           </div>
@@ -1795,6 +1882,7 @@ export default function App() {
               {userRole === 'PRESIDENT' && (
                 <>
                   <button onClick={() => { setFantaBotSpeech('📱 Clicca sul pulsante dorato "QR" in alto per far entrare tutti gli amici in 5 secondi!'); triggerSpotlight('QR'); }} className="w-full text-left p-1.5 rounded-lg bg-[#0E1F38] hover:bg-cyan-950/70 border border-slate-700 hover:border-cyan-400 text-[11px] font-semibold text-slate-200 flex items-center justify-between"><span>📱 Come collego gli smartphone col QR?</span><ChevronRight size={12} className="text-cyan-400" /></button>
+                  <button onClick={() => { setFantaBotSpeech('⏱️ Accanto al tasto Gong puoi scegliere 3s, 5s o 10s a seconda del ritmo della tua lega!'); triggerSpotlight(null); }} className="w-full text-left p-1.5 rounded-lg bg-[#0E1F38] hover:bg-cyan-950/70 border border-slate-700 hover:border-cyan-400 text-[11px] font-semibold text-slate-200 flex items-center justify-between"><span>⏱️ Posso cambiare i secondi del Gong?</span><ChevronRight size={12} className="text-cyan-400" /></button>
                   <button onClick={() => { setFantaBotSpeech('⚙️ In "Gestisci Lega" modifichi crediti, figurine foto, azzeri le rose di prova o premi "Sincronizza Tutti".'); triggerSpotlight('SETTINGS'); }} className="w-full text-left p-1.5 rounded-lg bg-[#0E1F38] hover:bg-cyan-950/70 border border-slate-700 hover:border-cyan-400 text-[11px] font-semibold text-slate-200 flex items-center justify-between"><span>⚙️ Come modifico crediti o sincronizzo tutti?</span><ChevronRight size={12} className="text-cyan-400" /></button>
                 </>
               )}
@@ -2063,7 +2151,9 @@ export default function App() {
               <button onClick={handleShareViralDealWhatsApp} className="py-3 bg-emerald-500 text-slate-950 font-black rounded-xl text-[11px] uppercase flex items-center justify-center gap-1.5 cursor-pointer"><Share2 size={14} /> WhatsApp</button>
               <button onClick={handleDownloadSocialCard} className="py-3 bg-amber-500 text-slate-950 font-black rounded-xl text-[11px] uppercase flex items-center justify-center gap-1.5 cursor-pointer"><Sparkles size={14} /> Card IG / Social</button>
             </div>
-            <button onClick={handleCloseAwardAndNext} className="w-full py-2.5 bg-[#060D1E] border border-slate-700 text-slate-200 font-black rounded-2xl text-xs uppercase cursor-pointer">Prossimo Calciatore ⏭️</button>
+            <button onClick={handleCloseAwardAndNext} className="w-full py-2.5 bg-[#060D1E] border border-slate-700 text-slate-200 font-black rounded-2xl text-xs uppercase cursor-pointer">
+              {userRole === 'PRESIDENT' && !isPureTvDisplay ? 'Prossimo Calciatore ⏭️' : 'Chiudi'}
+            </button>
           </div>
         </div>
       )}
