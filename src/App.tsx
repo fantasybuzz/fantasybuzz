@@ -52,7 +52,13 @@ interface UndoSnapshot {
 
 const ROLE_LIMITS: Record<Role, number> = { P: 3, D: 8, C: 8, A: 6 };
 const TOTAL_SLOTS = 25;
-const generateDynamicRoomCode = () => `BUZZ${Math.floor(1000 + Math.random() * 9000)}`;
+
+// Codice stanza sempre univoco (evita collisioni tra leghe con lo stesso nome)
+const generateDynamicRoomCode = (customName?: string) => {
+  const suffix = Math.floor(1000 + Math.random() * 9000);
+  const clean = (customName || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  return `${clean || 'BUZZ'}${suffix}`;
+};
 
 export const ensureSinglePresident = (list: Coach[]): Coach[] => {
   if (!Array.isArray(list) || list.length === 0) return [];
@@ -60,6 +66,16 @@ export const ensureSinglePresident = (list: Coach[]): Coach[] => {
   if (presIndices.length === 1) return list;
   return list.map((c, i) => ({ ...c, isPresident: i === 0 }));
 };
+
+// Helper per sync leggero: separa i dati base dagli avatar in base64
+const stripAvatarsFromCoaches = (list: Coach[]): Coach[] =>
+  list.map(({ avatar: _avatar, ...rest }) => rest);
+
+const extractAvatarsMap = (list: Coach[]): Record<string, string> =>
+  list.reduce((acc, c) => {
+    if (c.avatar) acc[c.id] = c.avatar;
+    return acc;
+  }, {} as Record<string, string>);
 
 // Ritaglio e compressione verticale 4:5 (160x200 px) stile Figurina Panini
 const compressImageToAvatar = (file: File): Promise<string> => new Promise((resolve, reject) => {
@@ -237,7 +253,32 @@ const BuzzMark = ({ size = 26 }: { size?: number }) => (
   </svg>
 );
 
-const CoachSticker = ({ coach, width = 72, height = 92, showLabel = true, highlight = false }: { coach?: Coach | null; width?: number; height?: number; showLabel?: boolean; highlight?: boolean }) => {
+// MAGLIETTA DA GIOCO SVG BICOLORE DEL CLUB (peso < 1 KB)
+const JerseyIcon = ({ team, label, size = 76 }: { team: string; label: string; size?: number }) => {
+  const b = getTeamBadgeStyle(team);
+  return (
+    <svg width={size} height={size} viewBox="0 0 80 80" className="shrink-0 drop-shadow-[0_6px_14px_rgba(0,0,0,0.65)]">
+      <defs>
+        <clipPath id={`jerseyClip_${b.short}`}>
+          <path d="M24 10 L32 10 C34 16 46 16 48 10 L56 10 L74 22 L66 36 L58 31 L58 72 L22 72 L22 31 L14 36 L6 22 Z" />
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#jerseyClip_${b.short})`}>
+        <rect x="0" y="0" width="80" height="80" fill={b.primary} />
+        <rect x="26" y="0" width="9" height="80" fill={b.secondary} opacity="0.45" />
+        <rect x="45" y="0" width="9" height="80" fill={b.secondary} opacity="0.45" />
+      </g>
+      <path d="M24 10 L32 10 C34 16 46 16 48 10 L56 10 L74 22 L66 36 L58 31 L58 72 L22 72 L22 31 L14 36 L6 22 Z" fill="none" stroke="#F59E0B" strokeWidth="2.5" strokeLinejoin="round" />
+      <path d="M31 10 C34 18 46 18 49 10" fill="none" stroke={b.secondary} strokeWidth="3" />
+      <text x="40" y="50" textAnchor="middle" fontWeight="900" fontSize="22" fill={b.ink} stroke="rgba(0,0,0,0.45)" strokeWidth="1" paintOrder="stroke">
+        {label}
+      </text>
+    </svg>
+  );
+};
+
+// FIGURINA PANINI VERTICALE CON EFFETTO FOIL OLOGRAFICO
+const CoachSticker = ({ coach, width = 72, height = 92, showLabel = true, highlight = false, foil = false }: { coach?: Coach | null; width?: number; height?: number; showLabel?: boolean; highlight?: boolean; foil?: boolean }) => {
   if (!coach) return null;
   const isMini = width < 44;
   return (
@@ -254,6 +295,16 @@ const CoachSticker = ({ coach, width = 72, height = 92, showLabel = true, highli
           <div className="w-full h-full bg-gradient-to-br from-emerald-600 via-teal-700 to-slate-900 flex items-center justify-center font-black text-amber-300 uppercase" style={{ fontSize: Math.max(13, Math.round(width * 0.44)) }}>
             {(coach.teamName || coach.name || 'F').charAt(0)}
           </div>
+        )}
+        {(foil || highlight) && (
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background: 'linear-gradient(115deg, transparent 20%, rgba(255,255,255,0.42) 48%, rgba(251,191,36,0.35) 54%, transparent 78%)',
+              backgroundSize: '220% 100%',
+              animation: 'foilShimmer 2.8s ease-in-out infinite',
+            }}
+          />
         )}
         {!isMini && (
           <span className="absolute top-0.5 right-0.5 bg-amber-400/95 text-slate-950 font-black px-1 rounded text-[7px] uppercase leading-tight shadow">
@@ -441,6 +492,22 @@ export default function App() {
   const highestBidderCoach = useMemo(() => coaches.find(c => c.id === highestBidderId) || null, [coaches, highestBidderId]);
   const currentPlayerCoach = useMemo(() => coaches.find(c => c.id === playerCoachId) || null, [coaches, playerCoachId]);
 
+  // SCREEN WAKE LOCK: impedisce allo schermo della Regia TV di andare in standby
+  useEffect(() => {
+    if (userRole !== 'PRESIDENT' || typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+    let sentinel: any = null;
+    const acquire = async () => {
+      try { sentinel = await (navigator as any).wakeLock.request('screen'); } catch { /* ignore */ }
+    };
+    acquire();
+    const onVis = () => { if (document.visibilityState === 'visible') acquire(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      sentinel?.release?.().catch(() => {});
+    };
+  }, [userRole]);
+
   useEffect(() => {
     try {
       if (userRole) {
@@ -564,13 +631,18 @@ export default function App() {
     stateRef.current = { coaches, purchasedPlayers, activePlayer, currentBid, highestBidderId, userRole, leagueName, startFromOne, bidHistory, initialBudget, voiceEnabled, isPureTvDisplay, playerCoachId };
   }, [coaches, purchasedPlayers, activePlayer, currentBid, highestBidderId, userRole, leagueName, startFromOne, bidHistory, initialBudget, voiceEnabled, isPureTvDisplay, playerCoachId]);
 
+  const buildLightSyncPayload = useCallback((overrides?: Partial<typeof stateRef.current> & { invalidateUndo?: boolean }) => {
+    const base = { ...stateRef.current, ...overrides };
+    return { ...base, coaches: stripAvatarsFromCoaches(base.coaches) };
+  }, []);
+
   const applyConfirmedBidUI = useCallback((bidderCoachId: string, amount: number, newHistory: { bidder: string; amount: number; time: string }[], isMadness: boolean, isBlitz: boolean, bidderLabel: string) => {
     setIsSendingBid(false);
     setLastAwardSnapshot(null);
     if (isMadness) { playMarketMadnessSound(); setMarketMadnessActive(true); setTimeout(() => setMarketMadnessActive(false), 3200); }
     else playBuzzSound();
     setIsBlinking(true); setCountdown(null); setAwardModal(null);
-    setTimeout(() => setIsBlinking(false), 300);
+    setTimeout(() => setIsBlinking(false), 320);
     setHighestBidderId(bidderCoachId); setCurrentBid(amount); setBidHistory(newHistory);
     setCoaches(prev => prev.map(c => c.id === bidderCoachId ? { ...c, isOnline: true } : c));
     setLatestBidAlert({ bidder: bidderLabel, bidderId: bidderCoachId, amount, isMadness, isBlitz });
@@ -651,7 +723,17 @@ export default function App() {
         }
       })
       .on('broadcast', { event: 'update_coach_avatar' }, ({ payload }: any) => {
-        if (isMounted && payload?.coachId) setCoaches(prev => prev.map(c => c.id === payload.coachId ? { ...c, avatar: payload.avatar } : c));
+        if (isMounted && payload?.coachId) {
+          setCoaches(prev => prev.map(c => c.id === payload.coachId ? { ...c, avatar: payload.avatar || undefined } : c));
+        }
+      })
+      .on('broadcast', { event: 'sync_avatars' }, ({ payload }: any) => {
+        if (!isMounted || !payload?.avatars) return;
+        setCoaches(prev => {
+          const merged = prev.map(c => payload.avatars[c.id] ? { ...c, avatar: payload.avatars[c.id] } : c);
+          setAvailableRemoteCoaches(merged);
+          return merged;
+        });
       })
       .on('broadcast', { event: 'player_online' }, ({ payload }: any) => {
         if (payload?.coachId && isMounted) setCoaches(prev => prev.map(c => c.id === payload.coachId ? { ...c, isOnline: true } : c));
@@ -665,7 +747,16 @@ export default function App() {
       .on('broadcast', { event: 'bell_alert' }, () => { if (isMounted) { playMarketBellSound(); if (navigator.vibrate) navigator.vibrate([100, 50, 100, 50, 150]); } })
       .on('broadcast', { event: 'sync_league_state' }, ({ payload }: any) => {
         if (!isMounted) return;
-        if (Array.isArray(payload?.coaches)) { const synced = ensureSinglePresident(payload.coaches); setCoaches(synced); setAvailableRemoteCoaches(synced); }
+        if (Array.isArray(payload?.coaches)) {
+          setCoaches(prev => {
+            const merged = ensureSinglePresident(payload.coaches.map((c: Coach) => ({
+              ...c,
+              avatar: c.avatar ?? prev.find(p => p.id === c.id)?.avatar
+            })));
+            setAvailableRemoteCoaches(merged);
+            return merged;
+          });
+        }
         if (payload?.purchasedPlayers) setPurchasedPlayers(payload.purchasedPlayers);
         if (payload?.leagueName) setLeagueName(payload.leagueName);
         if (payload?.activePlayer) setCurrentPlayer(payload.activePlayer);
@@ -679,7 +770,13 @@ export default function App() {
         if (payload?.sender && isMounted) { playCountdownBell(false); setLiveReaction(payload); setTimeout(() => setLiveReaction(null), 3800); }
       })
       .on('broadcast', { event: 'request_sync' }, () => {
-        if (stateRef.current.userRole === 'PRESIDENT' && !stateRef.current.isPureTvDisplay) ch.send({ type: 'broadcast', event: 'sync_league_state', payload: stateRef.current });
+        if (stateRef.current.userRole === 'PRESIDENT' && !stateRef.current.isPureTvDisplay) {
+          ch.send({ type: 'broadcast', event: 'sync_league_state', payload: { ...stateRef.current, coaches: stripAvatarsFromCoaches(stateRef.current.coaches) } });
+          const avatars = extractAvatarsMap(stateRef.current.coaches);
+          if (Object.keys(avatars).length > 0) {
+            setTimeout(() => { ch.send({ type: 'broadcast', event: 'sync_avatars', payload: { avatars } }); }, 150);
+          }
+        }
       })
       .subscribe(s => {
         if (!isMounted) return;
@@ -693,7 +790,7 @@ export default function App() {
   }, [roomCode, userRole, playerCoachId]);
 
   const handleConnectToRoom = () => {
-    const clean = inputLeagueName.trim().toUpperCase().replace(/\s+/g, '');
+    const clean = inputLeagueName.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!clean) { setCustomAlertMessage('Inserisci il Codice Stanza fornito dal Presidente!'); return; }
     if (clean === roomCode && localStorage.getItem(`fb_coaches_${clean}`)) { setAvailableRemoteCoaches(coaches); setIsRoomCodeConfirmed(true); return; }
     setIsSearchingRoom(true); setIsRoomCodeConfirmed(false); setRoomCode(clean);
@@ -801,7 +898,11 @@ export default function App() {
 
   const handleForceSyncAll = async () => {
     if (activeChannel) {
-      await activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: stateRef.current });
+      await activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: buildLightSyncPayload() });
+      const avatars = extractAvatarsMap(stateRef.current.coaches);
+      if (Object.keys(avatars).length > 0) {
+        await activeChannel.send({ type: 'broadcast', event: 'sync_avatars', payload: { avatars } });
+      }
       setCustomAlertMessage('📡 Sincronizzazione inviata a tutti i telefoni e alla TV!');
     } else setCustomAlertMessage('⚠️ Canale non connesso. Verifica la connessione internet.');
   };
@@ -824,14 +925,14 @@ export default function App() {
     const restoredBid = hadActiveBid ? previousBid : 0, restoredBidderId = hadActiveBid ? previousHighestBidderId : null, restoredHistory = hadActiveBid ? previousBidHistory : [];
     setCoaches(uCoaches); setPurchasedPlayers(uPurchased); setLastAwardSnapshot(null); setAwardModal(null);
     setCurrentPlayer(player); setCurrentBid(restoredBid); setHighestBidderId(restoredBidderId); setBidHistory(restoredHistory);
-    if (activeChannel) await activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: { coaches: uCoaches, purchasedPlayers: uPurchased, leagueName, activePlayer: player, currentBid: restoredBid, highestBidderId: restoredBidderId, bidHistory: restoredHistory, invalidateUndo: true } });
+    if (activeChannel) await activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: buildLightSyncPayload({ coaches: uCoaches, purchasedPlayers: uPurchased, activePlayer: player, currentBid: restoredBid, highestBidderId: restoredBidderId, bidHistory: restoredHistory, invalidateUndo: true }) });
   };
 
   const handleResetRostersForRealAuction = async () => {
     const updatedCoaches = coaches.map(c => ({ ...c, playersCount: 0 }));
     setPurchasedPlayers({}); setCoaches(updatedCoaches); setLastAwardSnapshot(null); setAwardModal(null); setBidHistory([]); setCurrentBid(0); setHighestBidderId(null); setShowLeagueSettingsModal(false);
     setCustomAlertMessage('🧹 Rose azzerate con successo! I crediti e le squadre sono pronti per l’asta ufficiale.');
-    if (activeChannel) await activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: { coaches: updatedCoaches, purchasedPlayers: {}, leagueName, activePlayer, currentBid: 0, highestBidderId: null, bidHistory: [] } });
+    if (activeChannel) await activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: buildLightSyncPayload({ coaches: updatedCoaches, purchasedPlayers: {}, currentBid: 0, highestBidderId: null, bidHistory: [] }) });
   };
 
   const handleLoadDemo8Teams = () => { const n = ensureSinglePresident(DEFAULT_DEMO_COACHES); setCoaches(n); setSelectedWinnerManualId(n[0].id); };
@@ -1010,7 +1111,8 @@ export default function App() {
         @keyframes tickerMarquee { 0% { transform: translateX(0%); } 100% { transform: translateX(-50%); } }
         @keyframes stadiumSpotlight { 0%, 100% { transform: rotate(-12deg) scale(1); opacity: 0.35; } 50% { transform: rotate(12deg) scale(1.15); opacity: 0.6; } }
         @keyframes pitchLightGlow { 0%, 100% { opacity: 0.55; transform: scale(1); } 50% { opacity: 0.85; transform: scale(1.05); } }
-        @keyframes floatBotAvatar { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-7px); } }
+        @keyframes foilShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+        @keyframes pricePop { 0% { transform: scale(1); } 45% { transform: scale(1.16); } 100% { transform: scale(1); } }
       `}</style>
 
       {!userRole ? (
@@ -1236,21 +1338,26 @@ export default function App() {
 
               {mobilePlayerTab === 'BUZZER' ? (
                 <>
-                  <div className="text-center w-full bg-[#060D1E]/90 p-3 rounded-2xl border border-emerald-400/50 relative z-10 backdrop-blur-sm">
+                  <div className="text-center w-full bg-[#060D1E]/90 p-2.5 rounded-2xl border border-emerald-400/50 relative z-10 backdrop-blur-sm">
                     <div className="flex justify-between text-xs font-black mb-1">
                       <span className={`px-2 py-0.5 rounded-full ${getRoleBadge(activePlayer.role)}`}>{activePlayer.role} • {activePlayer.team}</span>
                       <span className="text-amber-400">Budget: {coaches.find(c => c.id === playerCoachId)?.budget || 0} FM (Max: {getCoachMaxBidById(playerCoachId)})</span>
                     </div>
-                    <h2 className="text-2xl font-black text-white uppercase truncate drop-shadow">{activePlayer.name}</h2>
-                    <p className="text-xs text-slate-300 mt-0.5">Quotazione Base: <strong className="text-amber-400">{activePlayer.basePrice} FM</strong></p>
+                    <div className="flex items-center justify-center gap-2.5">
+                      <JerseyIcon team={activePlayer.team} label={activePlayer.role} size={42} />
+                      <div className="text-left min-w-0">
+                        <h2 className="text-xl font-black text-white uppercase truncate drop-shadow">{activePlayer.name}</h2>
+                        <p className="text-xs text-slate-300">Base: <strong className="text-amber-400">{activePlayer.basePrice} FM</strong> • FM: <strong className="text-cyan-400">{activePlayer.fm || '6.00'}</strong></p>
+                      </div>
+                    </div>
                   </div>
 
                   <div className="w-full bg-[#060D1E]/90 border border-amber-500/50 p-2.5 rounded-2xl relative z-10 backdrop-blur-sm flex items-center justify-center gap-3">
-                    {highestBidderCoach && <CoachSticker coach={highestBidderCoach} width={52} height={66} highlight={marketMadnessActive} />}
+                    {highestBidderCoach && <CoachSticker coach={highestBidderCoach} width={52} height={66} foil highlight={marketMadnessActive} />}
                     <div className={highestBidderCoach ? 'text-left min-w-0 flex-1' : 'text-center'}>
                       <span className="text-[10px] font-bold uppercase text-amber-400 block">Stato Offerta Corrente</span>
                       <span className="text-sm font-black text-white uppercase block truncate">{highestBidderId ? getCoachDisplayById(highestBidderId) : `Nessuna offerta (da ${startingPrice} FM)`}</span>
-                      {highestBidderId && <span className="text-xl font-black text-emerald-400 block leading-tight">{currentBid} FM</span>}
+                      {highestBidderId && <span key={currentBid} className="text-xl font-black text-emerald-400 block leading-tight" style={{ animation: 'pricePop 0.28s ease-out' }}>{currentBid} FM</span>}
                     </div>
                   </div>
 
@@ -1292,7 +1399,7 @@ export default function App() {
                 <div className="w-full flex-1 bg-[#060D1E]/95 border border-slate-700 rounded-3xl p-3 flex flex-col gap-2.5 overflow-y-auto text-left relative z-10">
                   <div className="flex justify-between items-center border-b border-slate-800 pb-2">
                     <div className="flex items-center gap-2.5">
-                      <CoachSticker coach={currentPlayerCoach} width={48} height={62} />
+                      <CoachSticker coach={currentPlayerCoach} width={48} height={62} foil />
                       <div>
                         <span className="text-xs font-black text-amber-400 uppercase block">{currentPlayerCoach?.teamName}</span>
                         <span className="text-xs text-slate-300">Crediti: <strong>{currentPlayerCoach?.budget} FM</strong> (Max: {getCoachMaxBidById(playerCoachId)})</span>
@@ -1322,7 +1429,7 @@ export default function App() {
                 <main className="flex-1 flex flex-col lg:flex-row gap-2 items-stretch my-0.5 overflow-y-auto lg:overflow-hidden w-full relative min-h-0">
                   {latestBidAlert && (
                     <div className={`absolute top-3 left-1/2 -translate-x-1/2 z-50 font-black px-5 py-3 rounded-2xl shadow-2xl border-2 border-white animate-bounce flex items-center gap-4 max-w-[94%] ${latestBidAlert.isMadness ? 'bg-gradient-to-r from-rose-600 via-red-600 to-amber-500 text-white shadow-[0_0_55px_rgba(225,29,72,0.98)]' : latestBidAlert.isBlitz ? 'bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950' : 'bg-amber-500 text-slate-950'}`}>
-                      {latestBidAlert.bidderId && <CoachSticker coach={coaches.find(c => c.id === latestBidAlert.bidderId)} width={84} height={108} highlight={Boolean(latestBidAlert.isMadness)} />}
+                      {latestBidAlert.bidderId && <CoachSticker coach={coaches.find(c => c.id === latestBidAlert.bidderId)} width={84} height={108} foil highlight={Boolean(latestBidAlert.isMadness)} />}
                       <div className="text-left">
                         <span className={`text-[11px] font-black uppercase tracking-widest block ${latestBidAlert.isMadness ? 'text-amber-200' : 'opacity-80'}`}>
                           {latestBidAlert.isMadness ? '🚨 FOLLIA DI MERCATO! 🚨' : latestBidAlert.isBlitz ? '⚡ BLITZ ALL\'ULTIMO SECONDO!' : '⚡ NUOVO RILANCIO'}
@@ -1345,7 +1452,7 @@ export default function App() {
                           <div key={c.id} onClick={() => { if (isPureTvDisplay) return; setSelectedWinnerManualId(c.id); handleRaise(1, c.id); }} className={`p-2 rounded-xl transition-all ${!isPureTvDisplay ? 'cursor-pointer' : ''} ${isHighest ? 'bg-emerald-500/30 border-2 border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.5)]' : selectedWinnerManualId === c.id && !isPureTvDisplay ? 'bg-amber-500/15 border border-amber-400/60' : 'bg-[#020A06] border border-emerald-950'}`}>
                             <div className="flex justify-between items-start gap-2">
                               <div className="flex items-center gap-2 min-w-0">
-                                <CoachSticker coach={c} width={34} height={44} showLabel={false} highlight={isHighest} />
+                                <CoachSticker coach={c} width={34} height={44} showLabel={false} highlight={isHighest} foil={isHighest} />
                                 <div className="truncate">
                                   <div className="flex items-center gap-1">
                                     <span className={`w-2 h-2 rounded-full shrink-0 ${c.isOnline ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.9)]' : 'bg-slate-600 opacity-60'}`} />
@@ -1378,10 +1485,24 @@ export default function App() {
                       <div className="absolute top-1/2 left-1/2 w-3 h-3 bg-emerald-100/90 rounded-full -translate-x-1/2 -translate-y-1/2" />
                     </div>
 
+                    {/* ANELLO GONG CIRCOLARE STILE STUDIO TV */}
                     {countdown !== null && (
-                      <div className="absolute inset-0 bg-slate-950/92 z-30 flex flex-col items-center justify-center animate-pulse backdrop-blur-md">
-                        <span className="font-black text-lg md:text-2xl uppercase text-red-400 tracking-widest mb-2">🚨 ULTIMA CHIAMATA 🚨</span>
-                        <div className="text-9xl md:text-[180px] font-black text-red-500 drop-shadow-[0_0_45px_rgba(239,68,68,0.9)] scale-110">{countdown}</div>
+                      <div className="absolute inset-0 bg-slate-950/92 z-30 flex flex-col items-center justify-center backdrop-blur-md">
+                        <span className="font-black text-lg md:text-2xl uppercase text-red-400 tracking-widest mb-3 animate-pulse">🚨 ULTIMA CHIAMATA 🚨</span>
+                        <div className="relative w-52 h-52 sm:w-64 sm:h-64 flex items-center justify-center">
+                          <svg className="w-full h-full -rotate-90" viewBox="0 0 120 120">
+                            <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(239,68,68,0.22)" strokeWidth="8" />
+                            <circle
+                              cx="60" cy="60" r="52" fill="none"
+                              stroke={countdown === 1 ? '#fbbf24' : '#ef4444'}
+                              strokeWidth="8" strokeLinecap="round"
+                              strokeDasharray={326.7}
+                              strokeDashoffset={326.7 * (1 - countdown / 3)}
+                              style={{ transition: 'stroke-dashoffset 0.85s linear' }}
+                            />
+                          </svg>
+                          <span className="absolute text-8xl sm:text-9xl font-black text-white drop-shadow-[0_0_35px_rgba(239,68,68,0.95)]">{countdown}</span>
+                        </div>
                       </div>
                     )}
 
@@ -1408,21 +1529,23 @@ export default function App() {
                       </div>
                     )}
 
+                    {/* CARD CALCIATORE BROADCAST CON MAGLIA SVG & FOIL TOP PLAYER */}
                     <div className="flex flex-col items-center justify-center my-auto z-10 text-center relative w-full py-1.5 shrink-0">
-                      <div className={`bg-[#051C12]/95 border-2 rounded-3xl shadow-[0_12px_45px_rgba(0,0,0,0.85)] w-full relative backdrop-blur-md transition-all ${marketMadnessActive ? 'border-rose-500 scale-[1.02]' : 'border-amber-400/90'} ${isPureTvDisplay ? 'max-w-xl p-6 sm:p-8' : 'max-w-md p-3 sm:p-3.5'}`}>
-                        {activeDuel && <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-20 bg-gradient-to-r from-rose-600 via-red-600 to-rose-600 border border-amber-300 px-3 py-0.5 rounded-full text-[10px] sm:text-xs font-black uppercase text-white animate-pulse whitespace-nowrap">🔥 SFIDA: {activeDuel} 🔥</div>}
-                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-emerald-900/60">
+                      <div className={`bg-[#051C12]/95 border-2 rounded-3xl shadow-[0_12px_45px_rgba(0,0,0,0.85)] w-full relative backdrop-blur-md transition-all overflow-hidden ${marketMadnessActive ? 'border-rose-500 scale-[1.02]' : 'border-amber-400/90'} ${isPureTvDisplay ? 'max-w-xl p-6 sm:p-8' : 'max-w-md p-3 sm:p-3.5'}`}>
+                        {activePlayer.basePrice >= 15 && (
+                          <div className="absolute inset-0 pointer-events-none opacity-45" style={{ background: 'linear-gradient(115deg, transparent 25%, rgba(251,191,36,0.22) 48%, rgba(255,255,255,0.2) 52%, transparent 75%)', backgroundSize: '240% 100%', animation: 'foilShimmer 4s ease-in-out infinite' }} />
+                        )}
+                        {activeDuel && <div className="relative z-20 mb-1.5 inline-block bg-gradient-to-r from-rose-600 via-red-600 to-rose-600 border border-amber-300 px-3 py-0.5 rounded-full text-[10px] sm:text-xs font-black uppercase text-white animate-pulse whitespace-nowrap">🔥 SFIDA: {activeDuel} 🔥</div>}
+                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-emerald-900/60 relative z-10">
                           <span className={`text-xs px-2.5 py-0.5 rounded-full ${getRoleBadge(activePlayer.role)} shadow-sm`}>{activePlayer.role}</span>
                           <div className="flex items-center gap-1.5 text-xs font-bold text-white bg-[#020A06] px-3 py-0.5 rounded-full border border-emerald-900/80"><TeamBadge team={activePlayer.team} size={16} /><span className="tracking-wider uppercase">{activePlayer.team}</span></div>
                           {activePlayer.basePrice >= 15 ? <span className="text-xs font-black text-amber-300 bg-amber-500/20 px-2 py-0.5 rounded-full border border-amber-400/50 flex items-center gap-1"><Flame size={11} className="fill-amber-400" /> TOP</span> : <span className="text-[10px] text-slate-400 font-bold uppercase">SERIE A</span>}
                         </div>
-                        <div className="my-1 flex justify-center">
-                          <div className={`rounded-full bg-[#020A06] border-2 border-amber-400 flex items-center justify-center shadow-[0_0_20px_rgba(245,158,11,0.35)] ${isPureTvDisplay ? 'w-24 h-24 sm:w-28 sm:h-28' : 'w-14 h-14 xl:w-16 xl:h-16'}`}>
-                            <span className={`font-black text-amber-400 uppercase ${isPureTvDisplay ? 'text-4xl sm:text-5xl' : 'text-2xl xl:text-3xl'}`}>{activePlayer.name.charAt(0)}</span>
-                          </div>
+                        <div className="my-1.5 flex justify-center relative z-10">
+                          <JerseyIcon team={activePlayer.team} label={activePlayer.name.charAt(0).toUpperCase()} size={isPureTvDisplay ? 104 : 74} />
                         </div>
-                        <h2 className={`font-black text-white uppercase tracking-tight drop-shadow-[0_4px_16px_rgba(0,0,0,0.95)] truncate max-w-md mx-auto leading-tight ${isPureTvDisplay ? 'text-3xl sm:text-5xl my-2' : 'text-2xl sm:text-3xl xl:text-4xl'}`}>{activePlayer.name}</h2>
-                        <div className="flex justify-center items-center gap-2 sm:gap-3 text-xs font-bold text-slate-200 bg-[#020A06] px-3 py-1 rounded-2xl border border-emerald-900/80 mt-1.5">
+                        <h2 className={`relative z-10 font-black text-white uppercase tracking-tight drop-shadow-[0_4px_16px_rgba(0,0,0,0.95)] truncate max-w-md mx-auto leading-tight ${isPureTvDisplay ? 'text-3xl sm:text-5xl my-2' : 'text-2xl sm:text-3xl xl:text-4xl'}`}>{activePlayer.name}</h2>
+                        <div className="relative z-10 flex justify-center items-center gap-2 sm:gap-3 text-xs font-bold text-slate-200 bg-[#020A06] px-3 py-1 rounded-2xl border border-emerald-900/80 mt-1.5">
                           <span>Base: <strong className="text-amber-400 font-black">{activePlayer.basePrice} FM</strong></span><span className="text-slate-600">•</span>
                           <span>MV: <strong className="text-emerald-400 font-black">{activePlayer.mv || '6.00'}</strong></span><span className="text-slate-600">•</span>
                           <span>FM: <strong className="text-cyan-400 font-black">{activePlayer.fm || '6.00'}</strong></span>
@@ -1433,7 +1556,7 @@ export default function App() {
                     <div className="w-full max-w-3xl bg-[#04160E]/95 p-2.5 sm:p-3 rounded-2xl flex flex-col gap-1.5 z-10 border border-emerald-500/30 shadow-2xl backdrop-blur-md shrink-0">
                       <div className={`flex flex-wrap items-center gap-3 ${isPureTvDisplay ? 'justify-around py-2' : 'justify-between'}`}>
                         <div className="flex items-center gap-3">
-                          {highestBidderCoach && <CoachSticker coach={highestBidderCoach} width={isPureTvDisplay ? 92 : 72} height={isPureTvDisplay ? 116 : 92} highlight={marketMadnessActive} />}
+                          {highestBidderCoach && <CoachSticker coach={highestBidderCoach} width={isPureTvDisplay ? 92 : 72} height={isPureTvDisplay ? 116 : 92} foil highlight={marketMadnessActive} />}
                           <div>
                             <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">SOCIETÀ IN TESTA</span>
                             <p className={`text-emerald-400 font-black uppercase flex items-center gap-1.5 ${isPureTvDisplay ? 'text-xl sm:text-2xl' : 'text-xs sm:text-sm xl:text-base'}`}>
@@ -1443,7 +1566,7 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className={`font-black text-amber-400 drop-shadow-md ${isPureTvDisplay ? 'text-5xl sm:text-7xl' : 'text-3xl sm:text-4xl xl:text-5xl'}`}>
+                        <div key={currentBid} className={`font-black text-amber-400 drop-shadow-md ${isPureTvDisplay ? 'text-5xl sm:text-7xl' : 'text-3xl sm:text-4xl xl:text-5xl'}`} style={{ animation: currentBid > 0 ? 'pricePop 0.28s ease-out' : 'none' }}>
                           {currentBid || startingPrice} <span className="text-base sm:text-2xl font-bold">FM</span>
                         </div>
 
@@ -1521,7 +1644,7 @@ export default function App() {
                   <section className="flex-1 bg-[#04160E]/95 border border-emerald-500/30 rounded-2xl p-3 sm:p-4 overflow-y-auto backdrop-blur-md flex flex-col gap-3">
                     <div className="flex flex-wrap justify-between items-center bg-[#020A06] p-2.5 sm:p-3 rounded-2xl border border-emerald-900 gap-2">
                       <div className="flex items-center gap-3 flex-1 min-w-[200px]">
-                        <CoachSticker coach={coaches.find(x => x.id === selectedRosterCoachId)} width={48} height={62} />
+                        <CoachSticker coach={coaches.find(x => x.id === selectedRosterCoachId)} width={48} height={62} foil />
                         <div>
                           <div className="flex items-center gap-2 mb-1">
                             <label className="text-[10px] uppercase font-black text-slate-400">Squadra:</label>
@@ -1742,7 +1865,7 @@ export default function App() {
               <label className="text-[11px] font-black uppercase text-amber-400 block">Nome della Lega:</label>
               <div className="flex gap-1.5">
                 <input type="text" value={leagueName} onChange={e => setLeagueName(e.target.value)} className="flex-1 bg-[#0B132B] border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-bold" />
-                <button type="button" onClick={() => { setCustomAlertMessage(`Nome lega aggiornato in "${leagueName}"!`); if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: stateRef.current }); }} className="px-3 bg-amber-500 text-slate-950 font-black rounded-lg text-xs uppercase cursor-pointer">Salva</button>
+                <button type="button" onClick={() => { setCustomAlertMessage(`Nome lega aggiornato in "${leagueName}"!`); if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: buildLightSyncPayload() }); }} className="px-3 bg-amber-500 text-slate-950 font-black rounded-lg text-xs uppercase cursor-pointer">Salva</button>
               </div>
             </div>
             <div className="bg-[#060D1E] p-2.5 rounded-xl border border-slate-800 space-y-1">
@@ -1768,7 +1891,16 @@ export default function App() {
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-slate-400 text-[11px]">Crediti Residui:</span>
                       <input type="number" value={editBudgetVal} onChange={e => setEditBudgetVal(Number(e.target.value))} className="w-20 bg-[#060D1E] border border-slate-700 rounded p-1 text-xs text-amber-400 font-bold text-center" />
-                      <button type="button" onClick={() => { const updated = coaches.map((item, idx) => idx === i ? { ...item, name: editCoachName.trim() || c.name, teamName: editTeamName.trim() || c.teamName, budget: editBudgetVal, avatar: editAvatarVal.trim() || undefined } : item); setCoaches(updated); setEditingCoachIdx(null); if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: { ...stateRef.current, coaches: updated } }); }} className="px-2.5 py-1 bg-emerald-500 text-slate-950 font-bold rounded text-xs flex items-center gap-1 cursor-pointer"><Check size={12} /> Salva</button>
+                      <button type="button" onClick={() => {
+                        const newAv = editAvatarVal.trim() || undefined;
+                        const avatarChanged = newAv !== c.avatar;
+                        const updated = coaches.map((item, idx) => idx === i ? { ...item, name: editCoachName.trim() || c.name, teamName: editTeamName.trim() || c.teamName, budget: editBudgetVal, avatar: newAv } : item);
+                        setCoaches(updated); setEditingCoachIdx(null);
+                        if (activeChannel) {
+                          activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: buildLightSyncPayload({ coaches: updated }) });
+                          if (avatarChanged) activeChannel.send({ type: 'broadcast', event: 'update_coach_avatar', payload: { coachId: c.id, avatar: newAv || '' } });
+                        }
+                      }} className="px-2.5 py-1 bg-emerald-500 text-slate-950 font-bold rounded text-xs flex items-center gap-1 cursor-pointer"><Check size={12} /> Salva</button>
                     </div>
                   </div>
                 ) : (
@@ -1779,12 +1911,12 @@ export default function App() {
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <div className="flex items-center gap-1 bg-[#060D1E] px-1.5 py-0.5 rounded border border-slate-700">
-                        <input type="number" value={c.budget} onChange={e => { const val = Number(e.target.value) || 0; const updated = coaches.map((item, idx) => idx === i ? { ...item, budget: val } : item); setCoaches(updated); if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: { ...stateRef.current, coaches: updated } }); }} className="w-14 bg-transparent text-amber-400 font-black text-right text-xs focus:outline-none" />
+                        <input type="number" value={c.budget} onChange={e => { const val = Number(e.target.value) || 0; const updated = coaches.map((item, idx) => idx === i ? { ...item, budget: val } : item); setCoaches(updated); if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: buildLightSyncPayload({ coaches: updated }) }); }} className="w-14 bg-transparent text-amber-400 font-black text-right text-xs focus:outline-none" />
                         <span className="text-[10px] text-slate-400 font-bold">FM</span>
                       </div>
                       <button type="button" onClick={() => { setEditingCoachIdx(i); setEditCoachName(c.name); setEditTeamName(c.teamName); setEditBudgetVal(c.budget); setEditAvatarVal(c.avatar || ''); }} className="text-amber-400 hover:text-amber-300 p-1 cursor-pointer"><Edit2 size={13} /></button>
                       {!c.isPresident && coaches.length > 2 && (
-                        <button type="button" onClick={() => { if (!window.confirm(`Rimuovere "${c.teamName}" dalla lega?`)) return; const updated = coaches.filter((_, idx) => idx !== i); const upP = { ...purchasedPlayers }; delete upP[c.id]; setCoaches(updated); setPurchasedPlayers(upP); if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: { ...stateRef.current, coaches: updated, purchasedPlayers: upP } }); }} className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer"><Trash2 size={13} /></button>
+                        <button type="button" onClick={() => { if (!window.confirm(`Rimuovere "${c.teamName}" dalla lega?`)) return; const updated = coaches.filter((_, idx) => idx !== i); const upP = { ...purchasedPlayers }; delete upP[c.id]; setCoaches(updated); setPurchasedPlayers(upP); if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: buildLightSyncPayload({ coaches: updated, purchasedPlayers: upP }) }); }} className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer"><Trash2 size={13} /></button>
                       )}
                     </div>
                   </div>
@@ -1797,7 +1929,7 @@ export default function App() {
                   <input type="text" placeholder="Mister..." value={manageAddCoachName} onChange={e => setManageAddCoachName(e.target.value)} className="bg-[#0B132B] border border-slate-700 rounded px-2 py-1 text-xs text-white" />
                   <div className="flex gap-1">
                     <input type="number" placeholder="FM" value={manageAddBudget} onChange={e => setManageAddBudget(Number(e.target.value) || 0)} className="w-14 bg-[#0B132B] border border-slate-700 rounded px-1.5 py-1 text-xs text-amber-400 font-bold text-center" />
-                    <button type="button" onClick={() => { if (!manageAddCoachName.trim()) return; const updated = [...coaches, { id: `c_${Date.now()}`, name: manageAddCoachName.trim(), teamName: manageAddTeamName.trim() || `FC ${manageAddCoachName.trim()}`, budget: manageAddBudget, playersCount: 0, isPresident: false, isOnline: false }]; setCoaches(updated); setManageAddCoachName(''); setManageAddTeamName(''); if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: { ...stateRef.current, coaches: updated } }); }} className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded text-xs flex items-center justify-center cursor-pointer"><UserPlus size={13} /></button>
+                    <button type="button" onClick={() => { if (!manageAddCoachName.trim()) return; const updated = [...coaches, { id: `c_${Date.now()}`, name: manageAddCoachName.trim(), teamName: manageAddTeamName.trim() || `FC ${manageAddCoachName.trim()}`, budget: manageAddBudget, playersCount: 0, isPresident: false, isOnline: false }]; setCoaches(updated); setManageAddCoachName(''); setManageAddTeamName(''); if (activeChannel) activeChannel.send({ type: 'broadcast', event: 'sync_league_state', payload: buildLightSyncPayload({ coaches: updated }) }); }} className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded text-xs flex items-center justify-center cursor-pointer"><UserPlus size={13} /></button>
                   </div>
                 </div>
               </div>
@@ -1873,7 +2005,7 @@ export default function App() {
             <button onClick={() => {
               if (coaches.length === 0) { setCustomAlertMessage('Aggiungi almeno una squadra alla lega!'); return; }
               const n = customLeagueInput.trim() || `FantaLega ${Math.floor(100 + Math.random() * 900)}`;
-              const newCode = customLeagueInput.trim() ? customLeagueInput.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') : generateDynamicRoomCode();
+              const newCode = generateDynamicRoomCode(customLeagueInput);
               const finalCoaches = ensureSinglePresident(coaches).map((c, idx) => ({ ...c, budget: initialBudget, playersCount: 0, isOnline: idx === 0 }));
               const updatedHistory = [{ code: newCode, name: n, date: new Date().toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }) }, ...savedRoomsHistory.filter(r => r.code !== newCode)].slice(0, 3);
               setSavedRoomsHistory(updatedHistory); localStorage.setItem('fb_saved_rooms_history', JSON.stringify(updatedHistory));
@@ -1911,7 +2043,7 @@ export default function App() {
               <h2 className="text-3xl font-black text-white uppercase">{awardModal.player.name}</h2>
               <p className="text-xs text-slate-400">Tesserato ufficialmente dalla fanta-società</p>
               <div className="flex items-center justify-center gap-3 py-1">
-                <CoachSticker coach={coaches.find(x => x.id === awardModal.winnerId)} width={72} height={92} />
+                <CoachSticker coach={coaches.find(x => x.id === awardModal.winnerId)} width={72} height={92} foil />
                 <div className="text-left">
                   <p className="text-xl font-black text-emerald-400 uppercase leading-tight">{coaches.find(x => x.id === awardModal.winnerId)?.teamName || awardModal.winnerName}</p>
                   <p className="text-xs text-slate-300 mt-0.5">Mister: <strong>{awardModal.winnerName}</strong></p>
