@@ -8,6 +8,7 @@ import {
 import confetti from 'canvas-confetti';
 import rawListone from './data/listone.json';
 import { supabase } from './supabase';
+import { HomeExtras } from './HomeExtras';
 
 type Role = 'P' | 'D' | 'C' | 'A';
 type LegalSection = 'TERMS' | 'PRIVACY' | 'REFUND' | 'SUPPORT' | null;
@@ -1304,6 +1305,8 @@ export default function App() {
               </div>
             </div>
           </div>
+
+          <HomeExtras />
 
           <footer className="max-w-2xl w-full text-center space-y-0.5 py-1.5 border-t border-slate-800 text-[10px] text-slate-400 relative z-10">
             <div className="flex flex-wrap justify-center gap-3 font-bold text-slate-300">
