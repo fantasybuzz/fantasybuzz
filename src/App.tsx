@@ -848,7 +848,7 @@ export default function App() {
   const handleConnectToRoom = () => {
     const clean = inputLeagueName.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!clean) { setCustomAlertMessage('Inserisci il Codice Stanza fornito dal Presidente!'); return; }
-    if (clean === roomCode && localStorage.getItem(`fb_coaches_${clean}`)) { setAvailableRemoteCoaches(coaches); setIsRoomCodeConfirmed(true); return; }
+    //if (clean === roomCode && localStorage.getItem(`fb_coaches_${clean}`)) { setAvailableRemoteCoaches(coaches); setIsRoomCodeConfirmed(true); return; }
     setIsSearchingRoom(true); setIsRoomCodeConfirmed(false); setRoomCode(clean);
     const testCh = supabase.channel(`room_${clean}`);
     let resolved = false;
